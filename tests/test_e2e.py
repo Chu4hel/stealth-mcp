@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,11 +56,34 @@ def _chrome_executable() -> Path | None:
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
 
+def _browser_can_launch(executable: Path) -> bool:
+    """Проверяет, запускается ли исполняемый файл Chrome в текущем окружении."""
+    try:
+        result = subprocess.run(
+            [
+                str(executable),
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--dump-dom",
+                "about:blank",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and b"<html" in result.stdout.lower()
+
+
 @pytest.mark.e2e
 async def test_browser_golden_path(local_page_url: str, tmp_path: Path) -> None:
     executable = _chrome_executable()
     if executable is None:
         pytest.skip("Для E2E необходим установленный Chrome или Chromium.")
+    if not _browser_can_launch(executable):
+        pytest.skip("Chrome установлен, но не запускается в текущем окружении.")
     settings = Settings(
         state_dir=tmp_path,
         browser_executable=executable,

@@ -1,0 +1,66 @@
+[project]
+name = "browser-stealth-mcp"
+version = "0.1.0"
+description = "MCP server for AI-driven browser automation with browser-stealth integration"
+requires-python = ">=3.11"
+dependencies = [
+    "browser-stealth>=0.5.0",
+    "chutils>=4.0.0",
+    "mcp>=1.12.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.5.0",
+    "playwright>=1.40.0",
+    "pillow>=13.0.0",
+    "pytesseract>=0.3.13",
+]
+
+[project.scripts]
+browser-stealth-mcp = "browser_stealth_mcp.__main__:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13.0",
+    "pytest>=8.0",
+    "pytest-asyncio>=1.0.0",
+    "pytest-cov>=6.0",
+    "ruff>=0.8.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.8.0,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+addopts = ["--cov=browser_stealth_mcp", "--cov-report=term-missing"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "e2e: проверка с реальным Chrome или Chromium",
+]
+
+[tool.coverage.run]
+branch = true
+relative_files = true
+source = ["src/browser_stealth_mcp"]
+
+[tool.coverage.report]
+fail_under = 80
+precision = 1
+show_missing = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true

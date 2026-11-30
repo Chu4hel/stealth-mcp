@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "browser-stealth": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "D:/PROJECTS/browser-stealth-mcp",
+        "run",
+        "browser-stealth-mcp"
+      ],
+      "env": {
+        "BROWSER_STEALTH_MCP_HEADLESS": "true",
+        "BROWSER_STEALTH_MCP_BROWSER_CHANNEL": "chrome",
+        "BROWSER_STEALTH_MCP_CONNECTION_MODE": "launch",
+        "BROWSER_STEALTH_MCP_EXPOSE_CDP": "true",
+        "BROWSER_STEALTH_MCP_ALLOWED_DOMAINS": "[]",
+        "BROWSER_STEALTH_MCP_ALLOW_EVALUATE": "false"
+      }
+    }
+  }
+}

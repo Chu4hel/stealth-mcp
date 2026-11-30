@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     trace_enabled: bool = True
     max_parallel: int = Field(default=2, ge=1, le=8)
     max_scenario_steps: int = Field(default=100, ge=1, le=500)
+    max_tabs: int = Field(default=7, ge=1, le=50)
 
     locale: str = "en-US"
     timezone_id: str | None = None

@@ -470,7 +470,7 @@ class BrowserAdapter(Protocol):
         query: str,
         engine: Literal["duckduckgo", "bing"] = "duckduckgo",
         limit: int = 5,
-        new_tab: bool = True,
+        new_tab: bool = False,
     ) -> dict[str, Any]:
         """Ищет сайты через браузер и возвращает структурированные результаты.
 

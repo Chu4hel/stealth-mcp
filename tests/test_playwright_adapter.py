@@ -696,3 +696,77 @@ async def test_profile_name_is_validated(
 ) -> None:
     with pytest.raises(BrowserMcpError, match="Имя профиля"):
         await getattr(adapter, method)(name)
+
+
+def _attach_adapter(
+    settings: Settings, *pages: _FakePage
+) -> tuple[PlaywrightAdapter, _FakeContext]:
+    instance = PlaywrightAdapter(settings)
+    browser = SimpleNamespace(version="123.0", close=AsyncMock())
+    context = _FakeContext(browser=browser)
+    connection = instance._connection
+    connection._context = context
+    connection._browser = browser
+    connection._playwright = SimpleNamespace(stop=AsyncMock())
+    connection._connection_mode = "attach"
+    connection._profile_dir = settings.effective_profile_dir
+    connection._owns_browser = False
+    for page in pages:
+        page.context = context
+        context.pages.append(page)
+        connection._register_connection_page(page)
+    context.on("page", connection._register_connection_page)
+    context.on("close", connection._handle_context_closed)
+    return instance, context
+
+
+async def test_attach_marks_existing_tabs_as_user_owned(settings: Settings) -> None:
+    user_page = _FakePage(url="https://mail.example/")
+    adapter, _ = _attach_adapter(settings, user_page)
+    user_id = adapter._page_ids[user_page]
+
+    assert user_id in adapter._foreign_tabs
+    assert (await adapter.list_tabs())[0]["owned"] is False
+
+    with pytest.raises(BrowserMcpError, match="пользовател"):
+        await adapter.close_tab(user_id)
+
+    await adapter.select_tab(user_id)
+    user_page.bring_to_front.assert_not_awaited()
+
+
+async def test_attach_works_in_own_tab_not_in_user_tab(settings: Settings) -> None:
+    user_page = _FakePage(url="https://mail.example/")
+    adapter, context = _attach_adapter(settings, user_page)
+
+    await adapter.navigate("https://example.com/")
+
+    active = adapter._pages[adapter._active_tab_id or ""]
+    assert active is not user_page
+    assert adapter._active_tab_id in adapter._owned_tabs
+    assert len(context.pages) == 2
+
+
+async def test_tab_limit_closes_oldest_owned_tab(settings: Settings) -> None:
+    limited = settings.model_copy(update={"max_tabs": 2})
+    adapter, _ = _attach_adapter(limited, _FakePage(url="https://mail.example/"))
+
+    await adapter.new_tab()
+    await adapter.new_tab()
+    status = await adapter.new_tab()
+
+    assert status["owned_tab_count"] == 2
+    assert status["foreign_tab_count"] == 1
+    assert len(status["closed_tabs"]) == 1
+
+
+async def test_close_closes_only_owned_tabs_in_attach(settings: Settings) -> None:
+    user_page = _FakePage(url="https://mail.example/")
+    adapter, _ = _attach_adapter(settings, user_page)
+    await adapter.new_tab()
+    owned_page = adapter._pages[adapter._active_tab_id or ""]
+
+    await adapter.close()
+
+    owned_page.close.assert_awaited()
+    user_page.close.assert_not_awaited()

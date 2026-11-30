@@ -58,6 +58,8 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         self._lock = asyncio.Lock()
         self._pages: dict[str, TabHandle] = {}
         self._page_ids: dict[object, str] = {}
+        self._owned_tabs: set[str] = set()
+        self._foreign_tabs: set[str] = set()
         self._active_tab_id: str | None = None
         self._driver = driver_factory(settings, self.policy)
         self._init_capabilities(settings)
@@ -94,6 +96,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         """Закрывает браузер и освобождает ресурсы. Returns: подтверждение закрытия."""
         async with self._lock, translate_errors("закрытие браузера"):
             try:
+                await self._close_owned_tabs()
                 await self._driver.close()
             finally:
                 self._clear_page_state()
@@ -116,15 +119,20 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         async with self._lock, translate_errors("навигация"):
             self.policy.validate(url)
             self._driver.ensure_ready()
+            closed_tabs: list[dict[str, Any]] = []
             if new_tab:
                 page = await self._driver.new_page()
-                self._register_page(page)
+                self._register_page(page, owned=True)
+                closed_tabs = await self._enforce_tab_limit()
             else:
                 page = await self._require_page()
             await self._driver.goto(page, url, wait_until=wait_until)
             self.policy.validate(self._driver.url(page))
             self._active_frame = None
-            return await self._status_unlocked()
+            status = await self._status_unlocked()
+            if closed_tabs:
+                status["closed_tabs"] = closed_tabs
+            return status
 
     async def snapshot(self, *, max_nodes: int = 100, text_limit: int = 500) -> dict[str, Any]:
         """Возвращает снимок страницы. Args: max_nodes: узлы; text_limit: текст. Returns: снимок."""
@@ -386,10 +394,14 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         async with self._lock, translate_errors("создание вкладки"):
             self._driver.ensure_ready()
             page = await self._driver.new_page()
-            self._register_page(page)
+            self._register_page(page, owned=True)
+            closed_tabs = await self._enforce_tab_limit()
             if url is not None:
                 await self._navigate_unlocked(url)
-            return await self._status_unlocked()
+            status = await self._status_unlocked()
+            if closed_tabs:
+                status["closed_tabs"] = closed_tabs
+            return status
 
     async def list_tabs(self) -> list[dict[str, Any]]:
         """Возвращает открытые вкладки. Returns: список вкладок."""
@@ -403,6 +415,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
                         "url": self._driver.url(page),
                         "title": await self._page_title(page),
                         "active": tab_id == self._active_tab_id,
+                        "owned": tab_id not in self._foreign_tabs,
                     }
                 )
             return tabs
@@ -412,9 +425,11 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         async with self._lock, translate_errors("выбор вкладки"):
             if tab_id not in self._pages:
                 raise BrowserMcpError(f"Вкладка {tab_id!r} не найдена.")
+            page = self._pages[tab_id]
             self._active_tab_id = tab_id
             self._active_frame = None
-            await self._driver.bring_to_front(self._pages[tab_id])
+            if tab_id not in self._foreign_tabs:
+                await self._driver.bring_to_front(page)
             return await self._status_unlocked()
 
     async def close_tab(self, tab_id: str | None = None) -> dict[str, Any]:
@@ -427,10 +442,14 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
             page = self._pages.get(target_id)
             if page is None:
                 raise BrowserMcpError(f"Вкладка {target_id!r} не найдена.")
+            if target_id in self._foreign_tabs:
+                raise BrowserMcpError(
+                    "Вкладка принадлежит пользователю, её нельзя закрыть через MCP."
+                )
             await self._driver.close_page(page)
             self._forget_page(page)
             if not self._pages:
-                self._register_page(await self._driver.new_page())
+                self._register_page(await self._driver.new_page(), owned=True)
             return await self._status_unlocked()
 
     async def go_back(self) -> dict[str, Any]:
@@ -572,6 +591,8 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
     def _clear_page_state(self) -> None:
         self._pages.clear()
         self._page_ids.clear()
+        self._owned_tabs.clear()
+        self._foreign_tabs.clear()
         self._active_tab_id = None
         self._active_frame = None
 
@@ -587,21 +608,35 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
 
     async def _require_page(self) -> TabHandle:
         self._require_context()
-        if self._active_tab_id is None or self._active_tab_id not in self._pages:
-            self._active_tab_id = next(iter(self._pages), None)
         page = self._pages.get(self._active_tab_id or "")
-        if page is None:
-            page = await self._driver.new_page()
-            self._register_page(page)
+        if page is None or (self._active_tab_id or "") in self._foreign_tabs:
+            for tab_id, candidate in self._pages.items():
+                if tab_id not in self._foreign_tabs:
+                    self._active_tab_id = tab_id
+                    self._active_frame = None
+                    page = candidate
+                    break
+            else:
+                page = await self._driver.new_page()
+                self._register_page(page, owned=True)
         return page
 
-    def _register_page(self, page: TabHandle) -> None:
+    def _register_page(self, page: TabHandle, *, owned: bool | None = None) -> None:
+        if owned is None:
+            owned = True
         if page in self._page_ids:
             tab_id = self._page_ids[page]
+            if owned and tab_id in self._foreign_tabs:
+                self._foreign_tabs.discard(tab_id)
+                self._owned_tabs.add(tab_id)
         else:
             tab_id = uuid.uuid4().hex[:12]
             self._page_ids[page] = tab_id
             self._pages[tab_id] = page
+            if owned:
+                self._owned_tabs.add(tab_id)
+            else:
+                self._foreign_tabs.add(tab_id)
             self._driver.on_close(page, self._forget_page)
         self._active_tab_id = tab_id
         self._active_frame = None
@@ -612,8 +647,39 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         if tab_id is None:
             return
         self._pages.pop(tab_id, None)
+        self._owned_tabs.discard(tab_id)
+        self._foreign_tabs.discard(tab_id)
         if self._active_tab_id == tab_id:
             self._active_tab_id = next(iter(self._pages), None)
+
+    async def _enforce_tab_limit(self) -> list[dict[str, Any]]:
+        closed: list[dict[str, Any]] = []
+        while len(self._owned_tabs) > self.settings.max_tabs:
+            older = [
+                tab_id
+                for tab_id in self._pages
+                if tab_id in self._owned_tabs and tab_id != self._active_tab_id
+            ]
+            if not older:
+                break
+            tab_id = older[0]
+            page = self._pages[tab_id]
+            closed.append({"id": tab_id, "url": self._driver.url(page)})
+            await self._driver.close_page(page)
+            self._forget_page(page)
+        return closed
+
+    async def _close_owned_tabs(self) -> None:
+        for tab_id in list(self._owned_tabs):
+            page = self._pages.get(tab_id)
+            if page is None:
+                continue
+            try:
+                await self._driver.close_page(page)
+            except Exception:
+                logger.debug("Не удалось закрыть вкладку сессии.", exc_info=True)
+            finally:
+                self._forget_page(page)
 
     async def _status_unlocked(self) -> dict[str, Any]:
         state = self._driver.state()
@@ -627,6 +693,8 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
                 "proxy": None,
                 "cdp_endpoint": None,
                 "tab_count": 0,
+                "owned_tab_count": 0,
+                "foreign_tab_count": 0,
                 "active_tab_id": None,
                 "url": None,
                 "title": None,
@@ -642,6 +710,8 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
             "cdp_endpoint": state.cdp_endpoint,
             "browser_version": state.browser_version,
             "tab_count": len(self._pages),
+            "owned_tab_count": len(self._owned_tabs),
+            "foreign_tab_count": len(self._foreign_tabs),
             "active_tab_id": self._active_tab_id,
             "url": self._driver.url(page) if page is not None else None,
             "title": await self._page_title(page) if page is not None else None,

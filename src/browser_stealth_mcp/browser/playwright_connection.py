@@ -43,7 +43,7 @@ from browser_stealth_mcp.core.errors import BrowserMcpError
 
 logger = setup_logger(__name__, file_logging=False)
 
-PageCallback = Callable[[Page], None]
+PageCallback = Callable[..., None]
 ContextClosedCallback = Callable[[BrowserContext], None]
 NavigationCallback = Callable[[Route], Awaitable[None]]
 
@@ -249,12 +249,15 @@ class PlaywrightConnection:
         )
         await apply_antidetect_playwright(context, config=antidetect)
         await context.route("**/*", self._guard_navigation)
-        context.on("page", self._on_page)
+        context.on("page", self._register_connection_page)
         context.on("close", self._handle_context_closed)
         for page in context.pages:
-            self._on_page(page)
+            self._register_connection_page(page)
         if not self._has_pages():
-            self._on_page(await context.new_page())
+            self._register_connection_page(await context.new_page())
+
+    def _register_connection_page(self, page: Page) -> None:
+        self._on_page(page, owned=self._owns_browser)
 
     def _handle_context_closed(self, context: BrowserContext) -> None:
         if context is self._context:

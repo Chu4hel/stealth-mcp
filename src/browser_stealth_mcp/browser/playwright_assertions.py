@@ -1,4 +1,4 @@
-"""Проверки состояния страницы для PlaywrightAdapter."""
+"""Проверки состояния страницы для адаптера."""
 
 from __future__ import annotations
 
@@ -6,25 +6,27 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page
-
-from browser_stealth_mcp.browser.locators import LocatorContext, LocatorResolver
-from browser_stealth_mcp.browser.playwright_errors import translate_errors
+from browser_stealth_mcp.browser.driver import (
+    BrowserDriver,
+    DialogChoice,
+    LocatorContext,
+    TabHandle,
+)
+from browser_stealth_mcp.browser.errors import translate_errors
+from browser_stealth_mcp.browser.locators import LocatorResolver
 from browser_stealth_mcp.core.contracts import AssertionSpec
 from browser_stealth_mcp.core.errors import AssertionFailure, BrowserMcpError
 
 if TYPE_CHECKING:
 
-    class _AssertionHost(Protocol):
+    class _AssertionHost(DialogChoice, Protocol):
         _lock: asyncio.Lock
         _resolver: LocatorResolver
+        _driver: BrowserDriver
 
-        async def _require_page(self) -> Page: ...
+        async def _require_page(self) -> TabHandle: ...
 
         async def _locator_context(self) -> LocatorContext: ...
-
-        def _attach_dialog_listener(self, page: Page) -> None: ...
 
 else:
 
@@ -53,7 +55,7 @@ class PlaywrightAssertionsMixin(_AssertionHost):
         """
         async with self._lock, translate_errors("проверка ожидаемого состояния"):
             page = await self._require_page()
-            self._attach_dialog_listener(page)
+            self._driver.attach_dialogs(page, self)
             kind = assertion.kind
             if kind in {"visible", "hidden"}:
                 return await self._assert_visibility(assertion)
@@ -61,7 +63,9 @@ class PlaywrightAssertionsMixin(_AssertionHost):
                 expected = str(assertion.expected)
 
                 async def read_page_value(_: int) -> str:
-                    return page.url if kind == "url" else await page.title()
+                    if kind == "url":
+                        return self._driver.url(page)
+                    return (await self._driver.title(page)) or ""
 
                 page_actual = await self._poll_assertion(
                     kind,
@@ -108,7 +112,7 @@ class PlaywrightAssertionsMixin(_AssertionHost):
                     locator,
                     assertion.timeout_ms,
                 )
-            except (BrowserMcpError, PlaywrightError) as exc:
+            except Exception as exc:
                 raise AssertionFailure(kind, "Элемент проверки не был разрешён.") from exc
             if resolution.locator is None:
                 raise AssertionFailure(kind, "Для этой проверки требуется DOM-локатор.")
@@ -185,7 +189,7 @@ class PlaywrightAssertionsMixin(_AssertionHost):
                         state="visible",
                         timeout=assertion.timeout_ms,
                     )
-        except (BrowserMcpError, PlaywrightError) as exc:
+        except Exception as exc:
             raise AssertionFailure(
                 assertion.kind,
                 "Ожидаемое состояние видимости не наступило.",
@@ -206,12 +210,12 @@ class PlaywrightAssertionsMixin(_AssertionHost):
         message: str,
     ) -> _T:
         deadline = asyncio.get_running_loop().time() + timeout_ms / 1000
-        last_error: BrowserMcpError | PlaywrightError | None = None
+        last_error: BrowserMcpError | Exception | None = None
         while True:
             remaining = max(1, int((deadline - asyncio.get_running_loop().time()) * 1000))
             try:
                 value = await read(remaining)
-            except (BrowserMcpError, PlaywrightError) as exc:
+            except Exception as exc:
                 last_error = exc
             else:
                 if matches(value):
@@ -222,4 +226,6 @@ class PlaywrightAssertionsMixin(_AssertionHost):
             await asyncio.sleep(min(0.05, remaining / 1000))
 
 
-__all__ = ["PlaywrightAssertionsMixin"]
+__all__ = ["BrowserAssertionsMixin", "PlaywrightAssertionsMixin"]
+
+BrowserAssertionsMixin = PlaywrightAssertionsMixin

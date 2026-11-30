@@ -49,4 +49,4 @@ def masked_proxy(config: ProxyConfig | None) -> str | None:
     return config.masked_url if config is not None else None
 
 
-__all__ = ["masked_proxy", "parse_proxy_server", "playwright_proxy"]
+__all__ = ["ProxyConfig", "masked_proxy", "parse_proxy_server", "playwright_proxy"]

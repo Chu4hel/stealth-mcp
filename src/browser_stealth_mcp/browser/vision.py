@@ -7,14 +7,16 @@ import math
 from dataclasses import dataclass
 from importlib import import_module
 from io import BytesIO
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image, UnidentifiedImageError
-from playwright.async_api import Page
 
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
+
+if TYPE_CHECKING:
+    from browser_stealth_mcp.browser.driver import ScreenshotSource
 
 pytesseract: Any = import_module("pytesseract")
 
@@ -44,7 +46,7 @@ class VisionLocator:
 
     async def locate_text(
         self,
-        page: Page,
+        page: ScreenshotSource,
         text: str,
         region: VisionRegion | None,
         min_confidence: float,

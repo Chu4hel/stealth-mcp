@@ -4,47 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal, Protocol, cast
+from typing import Literal, cast
 
-from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Frame, FrameLocator, Locator, Page
-
+from browser_stealth_mcp.browser.driver import (
+    LocatorContext,
+    LocatorHandle,
+    ScreenshotSource,
+)
 from browser_stealth_mcp.browser.vision import VisionLocator
 from browser_stealth_mcp.core.contracts import LocatorSpec, VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
 
-LocatorContext = Page | Frame | FrameLocator
 LocatorStrategy = Literal["selector", "role", "text", "vision"]
-
-
-class _RoleContext(Protocol):
-    def get_by_role(
-        self,
-        role: str,
-        *,
-        name: str | None = None,
-        exact: bool | None = None,
-    ) -> Locator:
-        """Возвращает локатор элемента по ARIA-роли и доступному имени.
-
-        Args:
-            role: Имя ARIA-роли.
-            name: Необязательное доступное имя элемента.
-            exact: Требовать точное совпадение имени.
-
-        Returns:
-            Локатор элементов с указанной ролью и именем.
-        """
-        ...
+VisionTarget = Callable[[LocatorContext], Awaitable[tuple[ScreenshotSource, VisionRegion | None]]]
 
 
 @dataclass(frozen=True, slots=True)
 class LocatorResolution:
     """Результат разрешения локатора."""
 
-    locator: Locator | None
+    locator: LocatorHandle | None
     point: tuple[float, float] | None
     strategy: LocatorStrategy
     healed: bool
@@ -57,13 +38,21 @@ class _AmbiguousLocatorError(BrowserMcpError):
 class LocatorResolver:
     """Последовательно пробует селектор, семантику и локальное распознавание текста."""
 
-    def __init__(self, vision: VisionLocator | None = None) -> None:
+    def __init__(
+        self,
+        vision: VisionLocator | None = None,
+        *,
+        vision_target: VisionTarget | None = None,
+    ) -> None:
         """Создаёт resolver с необязательным визуальным fallback.
 
         Args:
             vision: Распознаватель текста на снимке страницы или None.
+            vision_target: Поставщик снимка и области для OCR; по умолчанию
+                используется сам контекст поиска.
         """
         self._vision = vision
+        self._vision_target = vision_target or _default_vision_target
 
     async def resolve(
         self,
@@ -107,7 +96,7 @@ class LocatorResolver:
                     locator = await self._unique_visible(candidate, strategy, budget)
             except _AmbiguousLocatorError:
                 raise
-            except (BrowserMcpError, PlaywrightError) as exc:
+            except Exception as exc:
                 last_error = exc if isinstance(exc, BrowserMcpError) else BrowserMcpError(str(exc))
                 healed = True
                 continue
@@ -164,7 +153,7 @@ class LocatorResolver:
             candidate = self._candidate(context, spec, strategy)
             locator = candidate.first
             await locator.wait_for(state="hidden", timeout=timeout_ms)
-        except PlaywrightError as exc:
+        except Exception as exc:
             raise BrowserMcpError("Элемент не стал скрытым за отведённое время.") from exc
         return LocatorResolution(locator=locator, point=None, strategy=strategy, healed=False)
 
@@ -188,12 +177,12 @@ class LocatorResolver:
         strategies = list(self._strategies(spec))
         if not strategies:
             raise BrowserMcpError("Для проверки count требуется DOM-локатор.")
-        last_error: PlaywrightError | None = None
+        last_error: Exception | None = None
         for index, strategy in enumerate(strategies):
             try:
                 candidate = self._candidate(context, spec, strategy)
                 count = await candidate.count()
-            except PlaywrightError as exc:
+            except Exception as exc:
                 last_error = exc
                 if index == len(strategies) - 1:
                     raise BrowserMcpError("Не удалось посчитать элементы локатора.") from exc
@@ -216,15 +205,14 @@ class LocatorResolver:
     @staticmethod
     def _candidate(
         context: LocatorContext, spec: LocatorSpec, strategy: LocatorStrategy
-    ) -> Locator:
+    ) -> LocatorHandle:
         if strategy == "selector":
             if spec.selector is None:
                 raise BrowserMcpError("Для стратегии selector отсутствует селектор.")
             return context.locator(spec.selector)
         if strategy == "role":
             if spec.role and spec.role.strip():
-                get_by_role = cast(_RoleContext, context).get_by_role
-                return get_by_role(spec.role, name=spec.name, exact=spec.exact)
+                return context.get_by_role(spec.role, name=spec.name, exact=spec.exact)
             if spec.name is not None:
                 return context.get_by_label(spec.name, exact=spec.exact)
             raise BrowserMcpError("Для стратегии role отсутствуют role или name.")
@@ -236,27 +224,27 @@ class LocatorResolver:
 
     async def _unique_visible(
         self,
-        candidate: Locator,
+        candidate: LocatorHandle,
         strategy: LocatorStrategy,
         timeout_ms: int,
-    ) -> Locator:
+    ) -> LocatorHandle:
         deadline = asyncio.get_running_loop().time() + timeout_ms / 1000
         while True:
             try:
                 count = await candidate.count()
-                visible: list[Locator] = []
+                visible: list[LocatorHandle] = []
                 for index in range(count):
                     item = candidate.nth(index)
                     if await item.is_visible():
                         visible.append(item)
-            except PlaywrightError as exc:
+            except Exception as exc:
                 raise BrowserMcpError("Не удалось проверить семантические совпадения.") from exc
             if len(visible) == 1:
                 locator = visible[0]
                 remaining = self._remaining_ms(deadline)
                 try:
                     await locator.wait_for(state="visible", timeout=max(1, remaining))
-                except PlaywrightError as exc:
+                except Exception as exc:
                     raise BrowserMcpError("Найденный элемент перестал быть видимым.") from exc
                 return locator
             if len(visible) > 1:
@@ -268,35 +256,6 @@ class LocatorResolver:
             if remaining <= 0:
                 raise BrowserMcpError(f"Стратегия {strategy} не нашла видимых совпадений.")
             await asyncio.sleep(min(0.05, remaining / 1000))
-
-    async def _vision_target(
-        self,
-        context: LocatorContext,
-    ) -> tuple[Page, VisionRegion | None]:
-        if isinstance(context, Page):
-            return context, None
-        if isinstance(context, Frame):
-            handle = await context.frame_element()
-            box = await handle.bounding_box()
-            return context.page, self._region_from_box(box)
-        body = context.locator("body").first
-        handle = await body.element_handle()
-        if handle is None:
-            raise BrowserMcpError("Не удалось определить область выбранного фрейма.")
-        box = await handle.evaluate(
-            """element => {
-                const view = element.ownerDocument.defaultView;
-                const frame = view && view.frameElement;
-                if (!frame) return null;
-                const rect = frame.getBoundingClientRect();
-                return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
-            }"""
-        )
-        return await self._frame_locator_page(context), self._region_from_box(box)
-
-    @staticmethod
-    async def _frame_locator_page(context: FrameLocator) -> Page:
-        return context.locator("body").first.page
 
     @staticmethod
     def _region_from_box(box: object) -> VisionRegion:
@@ -326,4 +285,11 @@ class LocatorResolver:
         return max(1, math.ceil(remaining / steps))
 
 
-__all__ = ["LocatorContext", "LocatorResolution", "LocatorResolver"]
+async def _default_vision_target(
+    context: LocatorContext,
+) -> tuple[ScreenshotSource, VisionRegion | None]:
+    """Использует сам контекст поиска как источник снимка (поведение Playwright)."""
+    return cast(ScreenshotSource, context), None
+
+
+__all__ = ["LocatorContext", "LocatorResolution", "LocatorResolver", "LocatorStrategy"]

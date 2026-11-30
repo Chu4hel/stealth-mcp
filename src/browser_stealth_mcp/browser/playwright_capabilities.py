@@ -1,19 +1,24 @@
-"""Расширенные возможности PlaywrightAdapter для семантической автоматизации."""
+"""Возможности адаптера: семантика, файлы, диалоги, фреймы, vision и поиск."""
 
 from __future__ import annotations
 
 import asyncio
-import weakref
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from chutils.fs import ensure_dir
-from playwright.async_api import BrowserContext, Dialog, Frame, FrameLocator, Page
 
-from browser_stealth_mcp.browser.locators import LocatorContext, LocatorResolution, LocatorResolver
+from browser_stealth_mcp.browser.driver import (
+    BrowserDriver,
+    DialogAction,
+    LocatorContext,
+    ScreenshotSource,
+    TabHandle,
+)
+from browser_stealth_mcp.browser.errors import translate_errors
+from browser_stealth_mcp.browser.locators import LocatorResolution, LocatorResolver
 from browser_stealth_mcp.browser.path_policy import PathPolicy
 from browser_stealth_mcp.browser.playwright_assertions import PlaywrightAssertionsMixin
-from browser_stealth_mcp.browser.playwright_errors import translate_errors
 from browser_stealth_mcp.browser.search import build_search_url, parse_bing, parse_duckduckgo
 from browser_stealth_mcp.browser.vision import VisionLocator
 from browser_stealth_mcp.config.policy import URLPolicy
@@ -28,16 +33,26 @@ if TYPE_CHECKING:
         settings: Settings
         policy: URLPolicy
         _lock: asyncio.Lock
-        _pages: dict[str, Page]
+        _pages: dict[str, TabHandle]
         _active_tab_id: str | None
+        _active_frame: Any | None
+        _dialog_action: DialogAction
+        _dialog_text: str | None
+        _driver: BrowserDriver
 
-        async def _require_page(self) -> Page: ...
+        async def _require_page(self) -> TabHandle: ...
 
         async def _status_unlocked(self) -> dict[str, Any]: ...
 
         async def _navigate_unlocked(self, url: str) -> None: ...
 
-        def _register_page(self, page: Page) -> None: ...
+        def _register_page(self, page: TabHandle) -> None: ...
+
+        @property
+        def action(self) -> DialogAction | None: ...
+
+        @property
+        def prompt_text(self) -> str | None: ...
 
 else:
 
@@ -52,56 +67,32 @@ _LINK_SCRIPT = """anchors => anchors.map(anchor => ({
 }))"""
 
 
-class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
-    """Реализует операции, интегрируемые в существующий PlaywrightAdapter."""
+class BrowserCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
+    """Реализует операции, интегрируемые в адаптер поверх драйвера."""
 
     def _init_capabilities(self, settings: Settings) -> None:
-        self._active_frame: Frame | FrameLocator | None = None
-        self._dialog_action: Literal["accept", "dismiss"] = "dismiss"
+        self._active_frame: Any | None = None
+        self._dialog_action: DialogAction = "dismiss"
         self._dialog_text: str | None = None
         self._path_policy = PathPolicy(settings.file_access_roots, settings.max_file_bytes)
         self._vision = VisionLocator(settings)
-        self._resolver = LocatorResolver(self._vision)
-        self._dialog_pages: weakref.WeakSet[Page] = weakref.WeakSet()
-        self._dialog_contexts: weakref.WeakSet[BrowserContext] = weakref.WeakSet()
+        self._resolver = LocatorResolver(self._vision, vision_target=self._vision_source)
         for page in self._pages.values():
-            self._attach_dialog_listener(page)
+            self._driver.attach_dialogs(page, self)
 
     async def _locator_context(self) -> LocatorContext:
         page = await self._require_page()
-        self._attach_dialog_listener(page)
+        self._driver.attach_dialogs(page, self)
         if self._active_frame is None:
-            return page
-        if isinstance(self._active_frame, Frame):
-            if self._active_frame.page is not page:
-                raise BrowserMcpError("Выбранный фрейм принадлежит другой вкладке.")
-            if self._active_frame.is_detached():
-                raise BrowserMcpError("Выбранный фрейм отсоединён от страницы.")
-        return self._active_frame
+            return self._driver.locator_context(page)
+        self._driver.validate_frame(page, self._active_frame)
+        return self._driver.locator_context(page, self._active_frame)
 
-    def _attach_dialog_listener(self, page: Page) -> None:
-        if page not in self._dialog_pages:
-            self._dialog_pages.add(page)
-            page.on("dialog", self._handle_dialog)
-        context = page.context
-        if context not in self._dialog_contexts:
-            self._dialog_contexts.add(context)
-            context.on("page", self._on_capability_page)
-
-    def _on_capability_page(self, page: Page) -> None:
-        self._attach_dialog_listener(page)
-
-    async def _handle_dialog(self, dialog: Dialog) -> None:
-        action = self._dialog_action
-        prompt_text = self._dialog_text
-        async with translate_errors("обработка диалога браузера"):
-            if action == "accept":
-                if prompt_text is None:
-                    await dialog.accept()
-                else:
-                    await dialog.accept(prompt_text)
-            else:
-                await dialog.dismiss()
+    async def _vision_source(
+        self, context: LocatorContext
+    ) -> tuple[ScreenshotSource, VisionRegion | None]:
+        page = await self._require_page()
+        return await self._driver.vision_target(page, self._active_frame)
 
     async def hover(self, *, locator: LocatorSpec) -> dict[str, Any]:
         """Наводит указатель мыши на элемент.
@@ -127,7 +118,7 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
             else:
                 page = await self._require_page()
                 point = self._require_point(resolution)
-                await page.mouse.move(*point)
+                await self._driver.mouse_move(page, *point)
             return await self._status_unlocked()
 
     async def drag(
@@ -169,12 +160,12 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 page = await self._require_page()
                 source_point = await self._resolution_point(page, source_resolution)
                 target_point = await self._resolution_point(page, target_resolution)
-                await page.mouse.move(*source_point)
-                await page.mouse.down()
+                await self._driver.mouse_move(page, *source_point)
+                await self._driver.mouse_down(page)
                 try:
-                    await page.mouse.move(*target_point, steps=10)
+                    await self._driver.mouse_move(page, *target_point, steps=10)
                 finally:
-                    await page.mouse.up()
+                    await self._driver.mouse_up(page)
             return await self._status_unlocked()
 
     async def upload(
@@ -247,7 +238,7 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
             if timeout_ms < 1:
                 raise BrowserMcpError("Таймаут скачивания должен быть больше нуля.")
             page = await self._require_page()
-            self._attach_dialog_listener(page)
+            self._driver.attach_dialogs(page, self)
             context = await self._locator_context()
             resolution = await self._resolver.resolve(
                 context,
@@ -255,17 +246,19 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 self.settings.action_timeout_ms,
             )
             directory = ensure_dir(self.settings.effective_download_dir)
-            async with page.expect_download(timeout=timeout_ms) as download_info:
+
+            async def trigger() -> None:
                 if resolution.locator is not None:
                     await resolution.locator.click(timeout=self.settings.action_timeout_ms)
                 else:
                     point = self._require_point(resolution)
-                    await page.mouse.click(*point)
-            artifact = await download_info.value
+                    await self._driver.mouse_click(page, *point, button="left")
+
+            artifact = await self._driver.expect_download(page, trigger, timeout_ms)
             failure = await artifact.failure()
             if failure is not None:
                 raise BrowserMcpError("Браузер не смог завершить скачивание файла.")
-            suggested_name = artifact.suggested_filename
+            suggested_name = artifact.suggested_name
             path = self._path_policy.resolve_output(
                 file_name if file_name is not None else suggested_name,
                 directory,
@@ -314,7 +307,7 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
             if action not in {"accept", "dismiss"}:
                 raise BrowserMcpError("Действие с диалогом должно быть accept или dismiss.")
             page = await self._require_page()
-            self._attach_dialog_listener(page)
+            self._driver.attach_dialogs(page, self)
             self._dialog_action = action
             self._dialog_text = prompt_text if action == "accept" else None
             status = await self._status_unlocked()
@@ -352,33 +345,15 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 status["frame"] = None
                 return status
             page = await self._require_page()
-            self._attach_dialog_listener(page)
-            frame: Frame | None = None
-            if selector is not None:
-                if not selector.strip():
-                    raise BrowserMcpError("Селектор фрейма не может быть пустым.")
-                elements = page.locator(selector)
-                if await elements.count() != 1:
-                    raise BrowserMcpError("Селектор фрейма должен соответствовать одному элементу.")
-                element = await elements.element_handle(timeout=self.settings.action_timeout_ms)
-                frame = await element.content_frame() if element is not None else None
-            elif name is not None:
-                matches = [item for item in page.frames if item.name == name]
-                if len(matches) == 1:
-                    frame = matches[0]
-            elif url is not None:
-                if not url:
-                    raise BrowserMcpError("Критерий URL фрейма не может быть пустым.")
-                matches = [item for item in page.frames if url in item.url]
-                if len(matches) == 1:
-                    frame = matches[0]
-            if frame is None or frame.is_detached():
+            self._driver.attach_dialogs(page, self)
+            info = await self._driver.select_frame(page, selector=selector, name=name, url=url)
+            if info is None:
                 raise BrowserMcpError(
                     "Фрейм не найден или критерий соответствует нескольким фреймам."
                 )
-            self._active_frame = frame
+            self._active_frame = info.handle
             status = await self._status_unlocked()
-            status["frame"] = {"name": frame.name, "url": frame.url}
+            status["frame"] = {"name": info.name, "url": info.url}
             return status
 
     async def locator_resolve(
@@ -433,8 +408,11 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
         """
         async with self._lock, translate_errors("визуальный поиск текста"):
             page = await self._require_page()
-            self._attach_dialog_listener(page)
-            match = await self._vision.locate_text(page, text, region, min_confidence)
+            self._driver.attach_dialogs(page, self)
+            source, frame_region = await self._driver.vision_target(page, self._active_frame)
+            match = await self._vision.locate_text(
+                source, text, region or frame_region, min_confidence
+            )
             return {
                 "x": match.x,
                 "y": match.y,
@@ -472,18 +450,17 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 raise BrowserMcpError("Лимит результатов поиска должен быть больше нуля.")
             url = self.policy.validate(build_search_url(engine, query))
             page = await self._require_page()
-            self._attach_dialog_listener(page)
+            self._driver.attach_dialogs(page, self)
             if new_tab:
-                page = await page.context.new_page()
+                page = await self._driver.new_page()
                 self._register_page(page)
-                self._attach_dialog_listener(page)
             await self._navigate_unlocked(url)
-            html = await page.content()
+            html = await self._driver.content(page)
             results = parse_duckduckgo(html) if engine == "duckduckgo" else parse_bing(html)
             return {
                 "engine": engine,
                 "query": query.strip(),
-                "url": page.url,
+                "url": self._driver.url(page),
                 "results": results[:limit],
             }
 
@@ -518,7 +495,7 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
             raw_links = await anchors.evaluate_all(_LINK_SCRIPT)
             if not isinstance(raw_links, list):
                 raise BrowserMcpError("DOM вернул некорректный список ссылок.")
-            current_host = self._hostname(page.url)
+            current_host = self._hostname(self._driver.url(page))
             results: list[dict[str, Any]] = []
             seen: set[str] = set()
             for item in raw_links:
@@ -548,7 +525,7 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
 
     async def _resolution_point(
         self,
-        page: Page,
+        page: TabHandle,
         resolution: LocatorResolution,
     ) -> tuple[float, float]:
         if resolution.point is not None:
@@ -581,4 +558,6 @@ class PlaywrightCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
             return None
 
 
-__all__ = ["PlaywrightCapabilitiesMixin"]
+__all__ = ["BrowserCapabilitiesMixin", "PlaywrightCapabilitiesMixin"]
+
+PlaywrightCapabilitiesMixin = BrowserCapabilitiesMixin

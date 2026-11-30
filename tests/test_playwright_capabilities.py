@@ -5,12 +5,13 @@ from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from browser_stealth_mcp.browser.locators import LocatorResolution
+from browser_stealth_mcp.browser.playwright_adapter import PlaywrightDriver
 from browser_stealth_mcp.browser.playwright_capabilities import PlaywrightCapabilitiesMixin
 from browser_stealth_mcp.browser.vision import VisionMatch
 from browser_stealth_mcp.config.policy import URLPolicy
@@ -160,6 +161,17 @@ class _FakeAdapterBase:
         self._pages: dict[str, Any] = {}
         self._active_tab_id: str | None = None
         self.page = _FakePage()
+        self._driver = PlaywrightDriver(
+            settings,
+            policy=URLPolicy(
+                allowed_domains=settings.allowed_domains,
+                block_private_networks=settings.block_private_networks,
+            ),
+            on_page=None,
+            has_pages=lambda: False,
+            on_context_closed=None,
+            connection=cast(Any, SimpleNamespace(require_context=lambda: self.page.context)),
+        )
         self.navigated: list[str] = []
         self._register_page(self.page)
 
@@ -183,7 +195,13 @@ class _FakeAdapterBase:
 
 
 class _FakeAdapter(PlaywrightCapabilitiesMixin, _FakeAdapterBase):
-    pass
+    @property
+    def action(self) -> Literal["accept", "dismiss"] | None:
+        return self._dialog_action
+
+    @property
+    def prompt_text(self) -> str | None:
+        return self._dialog_text
 
 
 @pytest.fixture

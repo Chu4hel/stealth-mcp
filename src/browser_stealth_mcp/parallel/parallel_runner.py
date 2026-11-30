@@ -10,7 +10,8 @@ from typing import Any, cast
 
 from chutils.time import utc_now
 
-from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
+from browser_stealth_mcp.browser.base import BrowserAdapterBase
+from browser_stealth_mcp.browser.factory import create_adapter
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import OperationObserver
 from browser_stealth_mcp.core.errors import BrowserMcpError
@@ -221,10 +222,10 @@ class ParallelRunner:
     ) -> dict[str, Any]:
         async with semaphore:
             started_at = utc_now().isoformat()
-            adapter: PlaywrightAdapter | None = None
+            adapter: BrowserAdapterBase | None = None
             try:
                 settings = self._derive_settings(run_id, index)
-                adapter = PlaywrightAdapter(settings)
+                adapter = create_adapter(settings)
                 service = BrowserService(adapter, settings=settings, observer=self._observer)
                 runner = ScenarioRunner(
                     settings,

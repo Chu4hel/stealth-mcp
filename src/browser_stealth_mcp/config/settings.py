@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     )
 
     headless: bool = True
+    browser_backend: Literal["playwright", "nodriver"] = "playwright"
     browser_channel: Literal["chromium", "chrome", "msedge"] | None = None
     browser_executable: Path | None = None
     connection_mode: Literal["launch", "attach", "auto"] = "launch"

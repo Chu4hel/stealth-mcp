@@ -12,6 +12,7 @@ dependencies = [
     "playwright>=1.40.0",
     "pillow>=13.0.0",
     "pytesseract>=0.3.13",
+    "nodriver>=0.50.99",
 ]
 
 [project.scripts]

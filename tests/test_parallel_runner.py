@@ -149,7 +149,7 @@ def parallel_module(monkeypatch: pytest.MonkeyPatch) -> Any:
     FakeScenarioRunner.expected_active = 1
     from browser_stealth_mcp.parallel import parallel_runner as parallel_module
 
-    monkeypatch.setattr(parallel_module, "PlaywrightAdapter", FakeAdapter)
+    monkeypatch.setattr(parallel_module, "create_adapter", lambda settings: FakeAdapter(settings))
     monkeypatch.setattr(parallel_module, "BrowserService", FakeBrowserService)
     monkeypatch.setattr(parallel_module, "ScenarioRunner", FakeScenarioRunner)
     return parallel_module

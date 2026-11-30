@@ -9,7 +9,7 @@ from typing import Any, Literal, TypeVar, cast
 from mcp.server.mcpserver import Context, Image, MCPServer
 
 from browser_stealth_mcp.browser.adapter import ConnectionMode, WaitUntil
-from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
+from browser_stealth_mcp.browser.factory import create_adapter
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import LocatorSpec
 from browser_stealth_mcp.core.models import Screenshot
@@ -44,7 +44,7 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
     async def lifespan(_: MCPServer[AppState]) -> AsyncIterator[AppState]:
         tracer = OperationTracer(resolved_settings)
         service = BrowserService(
-            PlaywrightAdapter(resolved_settings),
+            create_adapter(resolved_settings),
             resolved_settings,
             observer=tracer,
         )

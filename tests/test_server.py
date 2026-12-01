@@ -43,6 +43,7 @@ def test_expected_tools_are_registered() -> None:
         "browser_assert",
         "browser_upload",
         "browser_download",
+        "browser_canvas_frames",
         "browser_dialog_handle",
         "browser_frame_select",
         "browser_hover",

@@ -423,6 +423,7 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
         *,
         full_page: bool,
         image_format: Literal["png", "jpeg"],
+        clip: tuple[float, float, float, float] | None = None,
     ) -> bytes:
         """Снимает экран вкладки.
 
@@ -430,10 +431,24 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             page: вкладка браузера.
             full_page: снимать страницу целиком.
             image_format: формат изображения.
+            clip: прямоугольник (x, y, width, height) в координатах документа.
 
         Returns:
             Байты изображения.
         """
+        if clip is not None:
+            x, y, width, height = clip
+            viewport = cdp.page.Viewport(x=x, y=y, width=width, height=height, scale=1)
+            data = await cast(Tab, page).send(
+                cdp.page.capture_screenshot(
+                    format_=image_format,
+                    clip=viewport,
+                    capture_beyond_viewport=True,
+                )
+            )
+            if not data:
+                raise BrowserMcpError("Не удалось снять экран вкладки.")
+            return base64.b64decode(data)
         data = await capture_screenshot(
             cast(Tab, page),
             full_page=full_page,

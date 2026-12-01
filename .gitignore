@@ -7,6 +7,11 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.ptmp*/
+.pytest-run*/
+.pytest-tmp/
+.t800/
+.tmpdir-stale/
 .coverage
 .coverage.*
 coverage.json
@@ -15,3 +20,4 @@ build/
 dist/
 *.egg-info/
 *.log
+.mlai/

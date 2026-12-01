@@ -20,6 +20,7 @@ BrowserBackend = Literal["playwright", "nodriver"]
 _PLAYWRIGHT_CAPABILITIES = frozenset(
     {
         "attach",
+        "canvas_frames",
         "dialogs",
         "downloads",
         "frames",

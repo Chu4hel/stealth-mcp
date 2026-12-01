@@ -207,16 +207,46 @@ class BrowserAdapter(Protocol):
         ...
 
     async def screenshot(
-        self, *, full_page: bool, image_format: Literal["png", "jpeg"]
+        self,
+        *,
+        full_page: bool,
+        image_format: Literal["png", "jpeg"],
+        selector: str | None = None,
+        freeze: bool = False,
     ) -> Screenshot:
-        """Создаёт снимок экрана текущей страницы.
+        """Создаёт снимок экрана текущей страницы или отдельного элемента.
 
         Args:
             full_page: Снимать всю страницу вместо видимой области.
             image_format: Формат изображения.
+            selector: CSS-селектор элемента, по которому обрезать снимок.
+            freeze: Приостановить анимации на время снимка.
 
         Returns:
             Изображение, его формат и путь к сохранённому файлу.
+        """
+        ...
+
+    async def canvas_frames(
+        self,
+        *,
+        selector: str,
+        count: int = 8,
+        interval_ms: int = 250,
+        merge: Literal["none", "median"] = "median",
+        ascii_width: int = 96,
+    ) -> dict[str, Any]:
+        """Снимает кадры WebGL-канваса внутри кадра отрисовки.
+
+        Args:
+            selector: CSS-селектор канваса.
+            count: Сколько кадров снять.
+            interval_ms: Минимальный интервал между кадрами.
+            merge: Объединение кадров медианой или без него.
+            ascii_width: Ширина ASCII-представления кадра.
+
+        Returns:
+            Число кадров, размер, пути к файлам и ASCII-вид кадра.
         """
         ...
 

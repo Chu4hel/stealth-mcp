@@ -34,6 +34,8 @@ from browser_stealth_mcp.browser.driver_types import (
 )
 from browser_stealth_mcp.core.contracts import VisionRegion
 
+Clip = tuple[float, float, float, float]
+
 
 class BrowserDriver(Protocol):
     """Примитивы одного браузерного движка."""
@@ -242,7 +244,12 @@ class BrowserDriver(Protocol):
         """
 
     async def screenshot(
-        self, page: TabHandle, *, full_page: bool, image_format: Literal["png", "jpeg"]
+        self,
+        page: TabHandle,
+        *,
+        full_page: bool,
+        image_format: Literal["png", "jpeg"],
+        clip: Clip | None = None,
     ) -> bytes:
         """Снимает экран вкладки.
 
@@ -250,6 +257,7 @@ class BrowserDriver(Protocol):
             page: вкладка браузера.
             full_page: снимать страницу целиком.
             image_format: формат изображения.
+            clip: прямоугольник (x, y, width, height) в координатах документа.
 
         Returns:
             Байты изображения.

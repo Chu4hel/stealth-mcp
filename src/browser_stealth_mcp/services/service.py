@@ -507,17 +507,55 @@ class BrowserService:
         *,
         full_page: bool,
         image_format: Literal["png", "jpeg"],
+        selector: str | None = None,
+        freeze: bool = False,
     ) -> Screenshot:
-        """Создаёт снимок экрана страницы в указанном формате.
+        """Создаёт снимок экрана страницы или элемента в указанном формате.
 
         Args:
             full_page: Захватить всю высоту страницы вместо видимой области.
             image_format: Формат изображения PNG или JPEG.
+            selector: CSS-селектор элемента, по которому обрезать снимок.
+            freeze: Приостановить анимации на время снимка.
 
         Returns:
             Данные снимка экрана и выбранный формат изображения.
         """
-        return await self.adapter.screenshot(full_page=full_page, image_format=image_format)
+        return await self.adapter.screenshot(
+            full_page=full_page,
+            image_format=image_format,
+            selector=selector,
+            freeze=freeze,
+        )
+
+    async def canvas_frames(
+        self,
+        *,
+        selector: str,
+        count: int = 8,
+        interval_ms: int = 250,
+        merge: Literal["none", "median"] = "median",
+        ascii_width: int = 96,
+    ) -> dict[str, Any]:
+        """Снимает кадры WebGL-канваса внутри кадра отрисовки.
+
+        Args:
+            selector: CSS-селектор канваса.
+            count: Сколько кадров снять.
+            interval_ms: Минимальный интервал между кадрами.
+            merge: Объединение кадров медианой или без него.
+            ascii_width: Ширина ASCII-представления кадра.
+
+        Returns:
+            Число кадров, размер, пути к файлам и ASCII-вид объединённого кадра.
+        """
+        return await self.adapter.canvas_frames(
+            selector=selector,
+            count=count,
+            interval_ms=interval_ms,
+            merge=merge,
+            ascii_width=ascii_width,
+        )
 
     async def evaluate(self, script: str) -> Any:
         """Выполняет JavaScript-код в контексте страницы.

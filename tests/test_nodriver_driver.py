@@ -271,6 +271,35 @@ async def test_driver_screenshot_and_dialogs(
 
 
 @pytest.mark.asyncio
+async def test_driver_screenshot_clip_uses_cdp_snapshot(settings: Settings) -> None:
+    driver = _driver(settings)
+    tab = _FakeTab()
+    tab.send = AsyncMock(return_value="aGVsbG8=")  # type: ignore[method-assign]
+
+    data = await driver.screenshot(
+        tab,
+        full_page=True,
+        image_format="png",
+        clip=(1.0, 2.0, 30.0, 40.0),  # type: ignore[arg-type]
+    )
+
+    assert data == b"hello"
+    payload = next(tab.send.await_args.args[0])["params"]
+    assert payload["clip"]["x"] == 1.0
+    assert payload["clip"]["width"] == 30.0
+    assert payload["captureBeyondViewport"] is True
+
+    tab.send = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    with pytest.raises(BrowserMcpError, match="Не удалось снять экран"):
+        await driver.screenshot(
+            tab,
+            full_page=True,
+            image_format="png",
+            clip=(0.0, 0.0, 1.0, 1.0),  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.asyncio
 async def test_driver_evaluate_and_mouse(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

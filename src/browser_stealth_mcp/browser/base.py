@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import uuid
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -12,10 +11,10 @@ from typing import Any, Literal
 
 from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
-from chutils.fs import atomic_write, ensure_dir
-from chutils.time import utc_now
+from chutils.fs import ensure_dir
 
 from browser_stealth_mcp.browser.adapter import WaitUntil
+from browser_stealth_mcp.browser.canvas_frames import BrowserCanvasFramesMixin
 from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.browser.driver import (
     BrowserDriver,
@@ -33,16 +32,22 @@ from browser_stealth_mcp.browser.playwright_capabilities import (
 )
 from browser_stealth_mcp.browser.playwright_tabs import BrowserTabsMixin
 from browser_stealth_mcp.browser.proxy_config import masked_proxy
+from browser_stealth_mcp.browser.screenshot import BrowserScreenshotMixin
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import LocatorSpec
 from browser_stealth_mcp.core.errors import BrowserMcpError
-from browser_stealth_mcp.core.models import Screenshot
 
 logger = setup_logger(__name__, file_logging=False)
 
 
-class BrowserAdapterBase(BrowserTabsMixin, BrowserCapabilitiesMixin, BrowserAssertionsMixin):
+class BrowserAdapterBase(
+    BrowserTabsMixin,
+    BrowserCapabilitiesMixin,
+    BrowserAssertionsMixin,
+    BrowserScreenshotMixin,
+    BrowserCanvasFramesMixin,
+):
     """Реализует публичный контракт поверх примитивов одного драйвера."""
 
     def __init__(
@@ -355,25 +360,6 @@ class BrowserAdapterBase(BrowserTabsMixin, BrowserCapabilitiesMixin, BrowserAsse
                     page, "([x, y]) => window.scrollTo(x, y)", [target_x, target_y]
                 )
             return await self._status_unlocked()
-
-    async def screenshot(
-        self,
-        *,
-        full_page: bool,
-        image_format: Literal["png", "jpeg"],
-    ) -> Screenshot:
-        """Снимает экран. Args: full_page: страница; image_format: формат. Returns: снимок."""
-        async with self._lock, translate_errors("снимок экрана"):
-            page = await self._require_page()
-            data = await self._driver.screenshot(
-                page, full_page=full_page, image_format=image_format
-            )
-            directory = self.settings.effective_screenshot_dir
-            ensure_dir(directory)
-            timestamp = utc_now().strftime("%Y%m%dT%H%M%S%fZ")
-            path = directory / f"{timestamp}-{uuid.uuid4().hex[:8]}.{image_format}"
-            atomic_write(path, data, mode="wb")
-            return Screenshot(data=data, image_format=image_format, path=path)
 
     async def extract_text(self, *, max_chars: int) -> dict[str, Any]:
         """Извлекает текст страницы. Args: max_chars: лимит. Returns: текст и метаданные."""

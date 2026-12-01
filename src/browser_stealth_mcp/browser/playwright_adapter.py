@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import weakref
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from browser_stealth import (
     BrowserProfile,
@@ -41,6 +41,7 @@ from browser_stealth_mcp.browser.driver import (
 )
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.browser.playwright_connection import PlaywrightConnection
+from browser_stealth_mcp.browser.playwright_screenshot import PlaywrightScreenshotMixin
 from browser_stealth_mcp.browser.playwright_support import PlaywrightDownload, region_from_box
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
@@ -50,7 +51,7 @@ from browser_stealth_mcp.core.errors import BrowserMcpError
 logger = setup_logger(__name__, file_logging=False)
 
 
-class PlaywrightDriver:
+class PlaywrightDriver(PlaywrightScreenshotMixin):
     """Примитивы Playwright над одним постоянным контекстом Chromium."""
 
     def __init__(
@@ -350,21 +351,6 @@ class PlaywrightDriver:
             script: исходный текст JavaScript.
         """
         await cast(Page, page).add_init_script(script)
-
-    async def screenshot(
-        self, page: TabHandle, *, full_page: bool, image_format: Literal["png", "jpeg"]
-    ) -> bytes:
-        """Снимает экран вкладки.
-
-        Args:
-            page: вкладка браузера.
-            full_page: снимать страницу целиком.
-            image_format: формат изображения.
-
-        Returns:
-            Байты изображения.
-        """
-        return await cast(Page, page).screenshot(full_page=full_page, type=image_format)
 
     async def humanized_click(
         self,

@@ -329,6 +329,38 @@ async def test_screenshot_saves_image_and_returns_model(
     assert result.path.read_bytes() == b"image-data"
 
 
+async def test_screenshot_clips_selector_and_freezes_animations(
+    adapter: PlaywrightAdapter,
+) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    rect = {"x": 10.0, "y": 20.0, "width": 30.0, "height": 40.0}
+    page.evaluate.side_effect = [True, rect, True]
+
+    result = await adapter.screenshot(
+        full_page=False, image_format="png", selector="#wavy-canvas", freeze=True
+    )
+
+    assert page.evaluate.await_count == 3
+    page.screenshot.assert_awaited_once_with(
+        full_page=True,
+        type="png",
+        clip={"x": 10.0, "y": 20.0, "width": 30.0, "height": 40.0},
+    )
+    assert result.data == b"image-data"
+
+
+async def test_screenshot_rejects_missing_selector_element(
+    adapter: PlaywrightAdapter,
+) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    page.evaluate.return_value = None
+
+    with pytest.raises(BrowserMcpError, match="не найден"):
+        await adapter.screenshot(full_page=False, image_format="png", selector="#nope")
+
+    page.screenshot.assert_not_awaited()
+
+
 async def test_evaluate_is_guarded_and_returns_page_result(
     adapter: PlaywrightAdapter,
 ) -> None:

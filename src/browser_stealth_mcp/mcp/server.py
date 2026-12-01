@@ -314,16 +314,50 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
         ctx: Context[AppState, Any],
         full_page: bool = False,
         image_format: Literal["png", "jpeg"] = "png",
+        selector: str | None = None,
+        freeze: bool = True,
     ) -> Image:
-        """Делает скриншот страницы и возвращает изображение модели."""
+        """Делает скриншот страницы или элемента и возвращает изображение модели.
+
+        selector обрезает снимок по элементу, freeze замораживает анимации на
+        время снимка, чтобы кадр с canvas или CSS-анимацией был чётким.
+        """
         result = await execute(
             ctx,
             "screenshot",
             Screenshot,
             full_page=full_page,
             image_format=image_format,
+            selector=selector,
+            freeze=freeze,
         )
         return Image(data=result.data, format=result.image_format)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def browser_canvas_frames(
+        ctx: Context[AppState, Any],
+        selector: str,
+        count: int = 8,
+        interval_ms: int = 250,
+        merge: Literal["none", "median"] = "median",
+        ascii_width: int = 96,
+    ) -> dict[str, Any]:
+        """Снимает кадры WebGL-канваса внутри отрисовки и возвращает их ASCII-вид.
+
+        Кадр читается сразу после drawArrays, поэтому работает и для канвасов без
+        preserveDrawingBuffer, где browser_screenshot отдаёт пустое изображение.
+        Медиана убирает мерцание и сглаживает шум между кадрами.
+        """
+        return await execute(
+            ctx,
+            "canvas_frames",
+            dict[str, Any],
+            selector=selector,
+            count=count,
+            interval_ms=interval_ms,
+            merge=merge,
+            ascii_width=ascii_width,
+        )
 
     @server.tool(annotations=_MUTATING)
     async def browser_tab_new(

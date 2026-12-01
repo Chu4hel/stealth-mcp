@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -13,6 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import SecretStr
 
 from browser_stealth_mcp.browser import playwright_adapter as adapter_module
+from browser_stealth_mcp.browser import playwright_tabs as tabs_module
 from browser_stealth_mcp.browser.connection import CDPEndpoint
 from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
 from browser_stealth_mcp.browser.vision import VisionMatch
@@ -747,6 +748,18 @@ async def test_attach_works_in_own_tab_not_in_user_tab(settings: Settings) -> No
     assert len(context.pages) == 2
 
 
+async def test_attach_uses_visible_user_tab_when_it_is_the_only_tab(settings: Settings) -> None:
+    user_page = _FakePage(url="https://neal.fun/not-a-robot/")
+    adapter, context = _attach_adapter(settings, user_page)
+    user_page.evaluate = AsyncMock(return_value="visible")
+
+    page = await adapter._require_page()
+
+    assert page is user_page
+    assert adapter._active_tab_id in adapter._foreign_tabs
+    assert len(context.pages) == 1
+
+
 async def test_tab_limit_closes_oldest_owned_tab(settings: Settings) -> None:
     limited = settings.model_copy(update={"max_tabs": 2})
     adapter, _ = _attach_adapter(limited, _FakePage(url="https://mail.example/"))
@@ -770,3 +783,59 @@ async def test_close_closes_only_owned_tabs_in_attach(settings: Settings) -> Non
 
     owned_page.close.assert_awaited()
     user_page.close.assert_not_awaited()
+
+
+class _FakeCursor:
+    instances: ClassVar[list[_FakeCursor]] = []
+
+    def __init__(self, page: object) -> None:
+        self.page = page
+        self.moves: list[tuple[int, int]] = []
+        self.installed = False
+        self.removed = False
+        _FakeCursor.instances.append(self)
+
+    async def install(self) -> _FakeCursor:
+        self.installed = True
+        return self
+
+    async def move_to(self, x: int, y: int) -> None:
+        self.moves.append((x, y))
+
+    async def remove(self) -> None:
+        self.removed = True
+
+
+async def test_visual_cursor_follows_clicks_in_visible_browser(
+    adapter: PlaywrightAdapter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.headless = False
+    _FakeCursor.instances = []
+    monkeypatch.setattr(tabs_module, "VirtualCursor", _FakeCursor)
+
+    await adapter.click(selector=None, x=120, y=80, button="left")
+
+    assert _FakeCursor.instances[0].installed is True
+    assert _FakeCursor.instances[0].moves == [(120, 80)]
+
+    await adapter.close()
+
+    assert _FakeCursor.instances[0].removed is True
+
+    assert _FakeCursor.instances[0].removed is True
+
+
+async def test_visual_cursor_skipped_for_headless_own_browser(
+    adapter: PlaywrightAdapter,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.headless = True
+    _FakeCursor.instances = []
+    monkeypatch.setattr(tabs_module, "VirtualCursor", _FakeCursor)
+
+    await adapter.click(selector=None, x=10, y=10, button="left")
+
+    assert _FakeCursor.instances == []

@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
+from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
 from chutils.fs import atomic_write, ensure_dir
 from chutils.time import utc_now
@@ -30,6 +31,7 @@ from browser_stealth_mcp.browser.playwright_assertions import (
 from browser_stealth_mcp.browser.playwright_capabilities import (
     BrowserCapabilitiesMixin,
 )
+from browser_stealth_mcp.browser.playwright_tabs import BrowserTabsMixin
 from browser_stealth_mcp.browser.proxy_config import masked_proxy
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
@@ -40,7 +42,7 @@ from browser_stealth_mcp.core.models import Screenshot
 logger = setup_logger(__name__, file_logging=False)
 
 
-class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
+class BrowserAdapterBase(BrowserTabsMixin, BrowserCapabilitiesMixin, BrowserAssertionsMixin):
     """Реализует публичный контракт поверх примитивов одного драйвера."""
 
     def __init__(
@@ -60,6 +62,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         self._page_ids: dict[object, str] = {}
         self._owned_tabs: set[str] = set()
         self._foreign_tabs: set[str] = set()
+        self._cursors: dict[str, VirtualCursor] = {}
         self._active_tab_id: str | None = None
         self._driver = driver_factory(settings, self.policy)
         self._init_capabilities(settings)
@@ -96,6 +99,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         """Закрывает браузер и освобождает ресурсы. Returns: подтверждение закрытия."""
         async with self._lock, translate_errors("закрытие браузера"):
             try:
+                await self._remove_cursors()
                 await self._close_owned_tabs()
                 await self._driver.close()
             finally:
@@ -197,6 +201,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
                     self.settings.action_timeout_ms,
                 )
                 if resolution.point is not None:
+                    await self._move_cursor(page, *resolution.point)
                     await self._driver.mouse_click(page, *resolution.point, button=button)
                 elif (
                     self.settings.humanize
@@ -204,16 +209,20 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
                     and resolution.strategy == "selector"
                     and not resolution.healed
                 ):
+                    await self._move_cursor_to_locator(page, resolution.locator)
                     await self._driver.humanized_click(
                         page, selector=selector, x=None, y=None, button=button
                     )
                 elif resolution.locator is not None:
+                    await self._move_cursor_to_locator(page, resolution.locator)
                     await resolution.locator.click(button=button)
                 else:
                     raise BrowserMcpError("Не удалось определить элемент для клика.")
             elif self.settings.humanize:
+                await self._move_cursor(page, x, y)
                 await self._driver.humanized_click(page, selector=None, x=x, y=y, button=button)
             elif x is not None and y is not None:
+                await self._move_cursor(page, x, y)
                 await self._driver.mouse_click(page, x, y, button=button)
             return await self._status_unlocked()
 
@@ -243,12 +252,14 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
             if resolution.locator is None:
                 if resolution.point is None:
                     raise BrowserMcpError("Не удалось определить поле для ввода текста.")
+                await self._move_cursor(page, *resolution.point)
                 await self._driver.mouse_click(page, *resolution.point, button="left")
                 if clear:
                     await self._driver.keyboard_press(page, "Control+A")
                 await self._driver.keyboard_insert_text(page, text)
                 return await self._status_unlocked()
             locator = resolution.locator
+            await self._move_cursor_to_locator(page, locator)
             await locator.scroll_into_view_if_needed()
             if clear:
                 await locator.fill("")
@@ -593,6 +604,7 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
         self._page_ids.clear()
         self._owned_tabs.clear()
         self._foreign_tabs.clear()
+        self._cursors.clear()
         self._active_tab_id = None
         self._active_frame = None
 
@@ -609,77 +621,31 @@ class BrowserAdapterBase(BrowserCapabilitiesMixin, BrowserAssertionsMixin):
     async def _require_page(self) -> TabHandle:
         self._require_context()
         page = self._pages.get(self._active_tab_id or "")
-        if page is None or (self._active_tab_id or "") in self._foreign_tabs:
-            for tab_id, candidate in self._pages.items():
-                if tab_id not in self._foreign_tabs:
-                    self._active_tab_id = tab_id
-                    self._active_frame = None
-                    page = candidate
-                    break
-            else:
-                page = await self._driver.new_page()
-                self._register_page(page, owned=True)
+        if page is not None and (self._active_tab_id or "") not in self._foreign_tabs:
+            return page
+        for tab_id, candidate in self._pages.items():
+            if tab_id not in self._foreign_tabs:
+                self._active_tab_id = tab_id
+                self._active_frame = None
+                return candidate
+        visible = await self._visible_page()
+        if visible is not None:
+            return visible
+        page = await self._driver.new_page()
+        self._register_page(page, owned=True)
         return page
 
-    def _register_page(self, page: TabHandle, *, owned: bool | None = None) -> None:
-        if owned is None:
-            owned = True
-        if page in self._page_ids:
-            tab_id = self._page_ids[page]
-            if owned and tab_id in self._foreign_tabs:
-                self._foreign_tabs.discard(tab_id)
-                self._owned_tabs.add(tab_id)
-        else:
-            tab_id = uuid.uuid4().hex[:12]
-            self._page_ids[page] = tab_id
-            self._pages[tab_id] = page
-            if owned:
-                self._owned_tabs.add(tab_id)
-            else:
-                self._foreign_tabs.add(tab_id)
-            self._driver.on_close(page, self._forget_page)
-        self._active_tab_id = tab_id
-        self._active_frame = None
-        self._driver.attach_dialogs(page, self)
-
-    def _forget_page(self, page: TabHandle) -> None:
-        tab_id = self._page_ids.pop(page, None)
-        if tab_id is None:
-            return
-        self._pages.pop(tab_id, None)
-        self._owned_tabs.discard(tab_id)
-        self._foreign_tabs.discard(tab_id)
-        if self._active_tab_id == tab_id:
-            self._active_tab_id = next(iter(self._pages), None)
-
-    async def _enforce_tab_limit(self) -> list[dict[str, Any]]:
-        closed: list[dict[str, Any]] = []
-        while len(self._owned_tabs) > self.settings.max_tabs:
-            older = [
-                tab_id
-                for tab_id in self._pages
-                if tab_id in self._owned_tabs and tab_id != self._active_tab_id
-            ]
-            if not older:
-                break
-            tab_id = older[0]
-            page = self._pages[tab_id]
-            closed.append({"id": tab_id, "url": self._driver.url(page)})
-            await self._driver.close_page(page)
-            self._forget_page(page)
-        return closed
-
-    async def _close_owned_tabs(self) -> None:
-        for tab_id in list(self._owned_tabs):
-            page = self._pages.get(tab_id)
-            if page is None:
-                continue
+    async def _visible_page(self) -> TabHandle | None:
+        for tab_id, candidate in self._pages.items():
             try:
-                await self._driver.close_page(page)
+                state = await self._driver.evaluate(candidate, "document.visibilityState")
             except Exception:
-                logger.debug("Не удалось закрыть вкладку сессии.", exc_info=True)
-            finally:
-                self._forget_page(page)
+                continue
+            if state == "visible":
+                self._active_tab_id = tab_id
+                self._active_frame = None
+                return candidate
+        return None
 
     async def _status_unlocked(self) -> dict[str, Any]:
         state = self._driver.state()

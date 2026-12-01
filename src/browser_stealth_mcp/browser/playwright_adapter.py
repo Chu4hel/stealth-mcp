@@ -16,19 +16,17 @@ from browser_stealth import (
 from browser_stealth.inspect import find, snapshot
 from chutils import setup_logger
 from playwright.async_api import (
-    Download,
+    Error as PlaywrightError,
+)
+from playwright.async_api import (
     Frame,
     FrameLocator,
     Page,
     Request,
     Route,
 )
-from playwright.async_api import (
-    Error as PlaywrightError,
-)
 
 from browser_stealth_mcp.browser.adapter import WaitUntil
-from browser_stealth_mcp.browser.base import BrowserAdapterBase
 from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.browser.driver import (
     Button,
@@ -43,29 +41,13 @@ from browser_stealth_mcp.browser.driver import (
 )
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.browser.playwright_connection import PlaywrightConnection
+from browser_stealth_mcp.browser.playwright_support import PlaywrightDownload, region_from_box
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
 
 logger = setup_logger(__name__, file_logging=False)
-
-
-class _PlaywrightDownload:
-    """Обёртка скачивания Playwright под протокол DriverDownload."""
-
-    def __init__(self, download: Download) -> None:
-        self._download = download
-
-    @property
-    def suggested_name(self) -> str:
-        return self._download.suggested_filename
-
-    async def failure(self) -> str | None:
-        return await self._download.failure()
-
-    async def save_as(self, path: Path) -> None:
-        await self._download.save_as(path)
 
 
 class PlaywrightDriver:
@@ -105,15 +87,27 @@ class PlaywrightDriver:
         connection_mode: ConnectionMode | None = None,
         cdp_endpoint: str | None = None,
     ) -> None:
+        """Запускает браузер или подключается к внешнему Chromium.
+
+        Args:
+            connection_mode: режим подключения или `None` для режима из настроек.
+            cdp_endpoint: адрес CDP для подключения.
+        """
         await self._connection.launch(
             connection_mode=connection_mode,
             cdp_endpoint=cdp_endpoint,
         )
 
     async def close(self) -> None:
+        """Закрывает соединение Playwright."""
         await self._connection.close()
 
     def state(self) -> DriverState:
+        """Возвращает состояние соединения и версию браузера.
+
+        Returns:
+            Снимок состояния драйвера.
+        """
         state = self._connection.state
         context = state.context
         version = None
@@ -130,24 +124,62 @@ class PlaywrightDriver:
         )
 
     def ensure_ready(self) -> None:
+        """Требует, чтобы контекст браузера был открыт."""
         self._connection.require_context()
 
     async def new_page(self) -> TabHandle:
+        """Создаёт вкладку в текущем контексте.
+
+        Returns:
+            Дескриптор новой вкладки.
+        """
         return await self._connection.require_context().new_page()
 
     def on_close(self, page: TabHandle, callback: Any) -> None:
+        """Подписывается на событие закрытия вкладки.
+
+        Args:
+            page: вкладка браузера.
+            callback: обработчик закрытия.
+        """
         cast(Page, page).on("close", callback)
 
     async def bring_to_front(self, page: TabHandle) -> None:
+        """Активирует вкладку.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).bring_to_front()
 
     async def close_page(self, page: TabHandle) -> None:
+        """Закрывает вкладку.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).close()
 
     def url(self, page: TabHandle) -> str:
+        """Возвращает текущий адрес вкладки.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            Текущий URL.
+        """
         return cast(Page, page).url
 
     async def title(self, page: TabHandle) -> str | None:
+        """Возвращает заголовок вкладки или None при ошибке.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            Заголовок или `None`.
+        """
         try:
             return await cast(Page, page).title()
         except PlaywrightError:
@@ -156,29 +188,79 @@ class PlaywrightDriver:
     async def goto(
         self, page: TabHandle, url: str, *, wait_until: WaitUntil = "domcontentloaded"
     ) -> None:
+        """Переходит по адресу.
+
+        Args:
+            page: вкладка браузера.
+            url: адрес перехода.
+            wait_until: условие завершения ожидания загрузки.
+        """
         await cast(Page, page).goto(url, wait_until=wait_until)
 
     async def go_back(self, page: TabHandle) -> None:
+        """Переходит назад в истории.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).go_back(wait_until="domcontentloaded")
 
     async def go_forward(self, page: TabHandle) -> None:
+        """Переходит вперёд в истории.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).go_forward(wait_until="domcontentloaded")
 
     async def reload(self, page: TabHandle) -> None:
+        """Перезагружает вкладку.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).reload(wait_until="domcontentloaded")
 
     def locator_context(self, page: TabHandle, frame: FrameHandle | None = None) -> LocatorContext:
+        """Возвращает контекст поиска для вкладки или фрейма.
+
+        Args:
+            page: вкладка браузера.
+            frame: выбранный фрейм или `None`.
+
+        Returns:
+            Контекст поиска элементов.
+        """
         if frame is not None:
             return cast(LocatorContext, frame)
         return cast(LocatorContext, page)
 
     def validate_frame(self, page: TabHandle, frame: FrameHandle) -> None:
+        """Проверяет, что фрейм принадлежит вкладке и не отсоединён.
+
+        Args:
+            page: вкладка браузера.
+            frame: проверяемый фрейм.
+
+        Raises:
+            BrowserMcpError: фрейм чужой вкладки или отсоединён.
+        """
         if isinstance(frame, Frame) and frame.page is not page:
             raise BrowserMcpError("Выбранный фрейм принадлежит другой вкладке.")
         if isinstance(frame, Frame) and frame.is_detached():
             raise BrowserMcpError("Выбранный фрейм отсоединён от страницы.")
 
     async def snapshot(self, page: TabHandle, *, max_nodes: int, text_limit: int) -> dict[str, Any]:
+        """Возвращает семантический снимок страницы.
+
+        Args:
+            page: вкладка браузера.
+            max_nodes: предел числа узлов.
+            text_limit: предел длины текста узла.
+
+        Returns:
+            Снимок страницы в виде словаря.
+        """
         return await snapshot(cast(Page, page), max_nodes=max_nodes, text_limit=text_limit)
 
     async def find(
@@ -191,6 +273,19 @@ class PlaywrightDriver:
         exact: bool,
         limit: int,
     ) -> list[dict[str, Any]]:
+        """Ищет элементы по тексту, роли или селектору.
+
+        Args:
+            page: вкладка браузера.
+            text: искомый текст.
+            role: ARIA-роль.
+            selector: CSS-селектор.
+            exact: требовать точного совпадения.
+            limit: предел числа результатов.
+
+        Returns:
+            Список найденных элементов.
+        """
         return await find(
             cast(Page, page),
             text=text,
@@ -201,6 +296,15 @@ class PlaywrightDriver:
         )
 
     async def extract_text(self, page: TabHandle, *, max_chars: int) -> dict[str, Any]:
+        """Извлекает видимый текст страницы.
+
+        Args:
+            page: вкладка браузера.
+            max_chars: предел длины текста.
+
+        Returns:
+            Текст, заголовок и признаки усечения.
+        """
         target = cast(Page, page)
         text = await target.locator("body").inner_text()
         return {
@@ -212,17 +316,54 @@ class PlaywrightDriver:
         }
 
     async def content(self, page: TabHandle) -> str:
+        """Возвращает HTML-содержимое страницы.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            HTML страницы.
+        """
         return await cast(Page, page).content()
 
     async def evaluate(self, page: TabHandle, script: str, arg: Any = None) -> Any:
+        """Выполняет JavaScript на странице.
+
+        Args:
+            page: вкладка браузера.
+            script: исходный текст JavaScript.
+            arg: аргумент, передаваемый в скрипт.
+
+        Returns:
+            Результат вычисления.
+        """
         target = cast(Page, page)
         if arg is None:
             return await target.evaluate(script)
         return await target.evaluate(script, arg)
 
+    async def add_init_script(self, page: TabHandle, script: str) -> None:
+        """Регистрирует скрипт, выполняемый в каждом новом документе вкладки.
+
+        Args:
+            page: вкладка браузера.
+            script: исходный текст JavaScript.
+        """
+        await cast(Page, page).add_init_script(script)
+
     async def screenshot(
         self, page: TabHandle, *, full_page: bool, image_format: Literal["png", "jpeg"]
     ) -> bytes:
+        """Снимает экран вкладки.
+
+        Args:
+            page: вкладка браузера.
+            full_page: снимать страницу целиком.
+            image_format: формат изображения.
+
+        Returns:
+            Байты изображения.
+        """
         return await cast(Page, page).screenshot(full_page=full_page, type=image_format)
 
     async def humanized_click(
@@ -234,6 +375,15 @@ class PlaywrightDriver:
         y: int | None,
         button: Button,
     ) -> None:
+        """Кликает с траекторией движения указателя.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор цели.
+            x: координата X клика.
+            y: координата Y клика.
+            button: кнопка мыши.
+        """
         await async_click(cast(Page, page), selector=selector, x=x, y=y, button=button)
 
     async def humanized_type(
@@ -246,6 +396,16 @@ class PlaywrightDriver:
         speed_wpm: int,
         paste_threshold: int,
     ) -> None:
+        """Вводит текст с человеческой скоростью и опечатками.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор поля.
+            text: вводимый текст.
+            error_rate: доля опечаток.
+            speed_wpm: скорость ввода в словах в минуту.
+            paste_threshold: длина текста для перехода на вставку.
+        """
         await async_type_text(
             cast(Page, page),
             selector,
@@ -256,9 +416,24 @@ class PlaywrightDriver:
         )
 
     async def humanized_scroll(self, page: TabHandle, x: int, y: int) -> None:
+        """Прокручивает страницу плавными шагами.
+
+        Args:
+            page: вкладка браузера.
+            x: горизонтальное смещение.
+            y: вертикальное смещение.
+        """
         await async_scroll_to(cast(Page, page), x, y)
 
     async def mouse_move(self, page: TabHandle, x: float, y: float, *, steps: int = 1) -> None:
+        """Перемещает указатель в координаты.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X.
+            y: координата Y.
+            steps: число промежуточных шагов.
+        """
         mouse = cast(Page, page).mouse
         if steps == 1:
             await mouse.move(x, y)
@@ -266,14 +441,32 @@ class PlaywrightDriver:
             await mouse.move(x, y, steps=steps)
 
     async def mouse_down(self, page: TabHandle) -> None:
+        """Зажимает кнопку мыши.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).mouse.down()
 
     async def mouse_up(self, page: TabHandle) -> None:
+        """Отпускает кнопку мыши.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Page, page).mouse.up()
 
     async def mouse_click(
         self, page: TabHandle, x: float, y: float, *, button: Button = "left"
     ) -> None:
+        """Кликает по координатам.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X.
+            y: координата Y.
+            button: кнопка мыши.
+        """
         mouse = cast(Page, page).mouse
         if button == "left":
             await mouse.click(x, y)
@@ -281,12 +474,30 @@ class PlaywrightDriver:
             await mouse.click(x, y, button=button)
 
     async def keyboard_press(self, page: TabHandle, key: str) -> None:
+        """Нажимает клавишу на странице.
+
+        Args:
+            page: вкладка браузера.
+            key: имя клавиши.
+        """
         await cast(Page, page).keyboard.press(key)
 
     async def keyboard_insert_text(self, page: TabHandle, text: str) -> None:
+        """Вставляет текст без эмуляции нажатий.
+
+        Args:
+            page: вкладка браузера.
+            text: вставляемый текст.
+        """
         await cast(Page, page).keyboard.insert_text(text)
 
     def attach_dialogs(self, page: TabHandle, choice: DialogChoice) -> None:
+        """Включает обработку JavaScript-диалогов на вкладке и новых страницах.
+
+        Args:
+            page: вкладка браузера.
+            choice: текущее решение по диалогам.
+        """
         target = cast(Page, page)
         self._dialog_choice = choice
         if target in self._dialog_pages:
@@ -314,10 +525,20 @@ class PlaywrightDriver:
         action: Any,
         timeout_ms: int,
     ) -> DriverDownload:
+        """Выполняет действие и дожидается скачивания.
+
+        Args:
+            page: вкладка браузера.
+            action: действие, запускающее скачивание.
+            timeout_ms: таймаут ожидания в миллисекундах.
+
+        Returns:
+            Обёртка скачивания.
+        """
         target = cast(Page, page)
         async with target.expect_download(timeout=timeout_ms) as info:
             await action()
-        return _PlaywrightDownload(await info.value)
+        return PlaywrightDownload(await info.value)
 
     async def select_frame(
         self,
@@ -327,6 +548,17 @@ class PlaywrightDriver:
         name: str | None,
         url: str | None,
     ) -> FrameInfo | None:
+        """Ищет фрейм по селектору, имени или адресу.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор фрейма.
+            name: имя фрейма.
+            url: адрес фрейма.
+
+        Returns:
+            Найденный фрейм или `None`.
+        """
         target = cast(Page, page)
         frame: Frame | None = None
         if selector is not None:
@@ -354,13 +586,22 @@ class PlaywrightDriver:
     async def vision_target(
         self, page: TabHandle, frame: FrameHandle | None
     ) -> tuple[ScreenshotSource, VisionRegion | None]:
+        """Возвращает источник снимка и область OCR для активного контекста.
+
+        Args:
+            page: вкладка браузера.
+            frame: выбранный фрейм или `None`.
+
+        Returns:
+            Источник снимка и область OCR (или `None`).
+        """
         target = cast(Page, page)
         if frame is None:
             return cast(ScreenshotSource, target), None
         if isinstance(frame, Frame):
             handle = await frame.frame_element()
             box = await handle.bounding_box()
-            return cast(ScreenshotSource, frame.page), _region_from_box(box)
+            return cast(ScreenshotSource, frame.page), region_from_box(box)
         locator_frame = cast(FrameLocator, frame)
         body = locator_frame.locator("body").first
         handle = await body.element_handle()
@@ -376,20 +617,46 @@ class PlaywrightDriver:
             }"""
         )
         return cast(ScreenshotSource, locator_frame.locator("body").first.page), (
-            _region_from_box(box)
+            region_from_box(box)
         )
 
     async def export_profile(self) -> object:
+        """Выгружает профиль текущего контекста.
+
+        Returns:
+            Непрозрачный объект профиля.
+        """
         context = self._connection.require_context()
         return await ProfileManager.export_from_playwright(context)
 
     def write_profile(self, profile: object, path: Path, password: str | None) -> None:
+        """Сохраняет профиль в архив.
+
+        Args:
+            profile: объект профиля.
+            path: путь архива.
+            password: пароль шифрования или `None`.
+        """
         ProfileManager.save(cast(BrowserProfile, profile), path, password=password)
 
     def read_profile(self, path: Path, password: str | None) -> object:
+        """Читает профиль из архива.
+
+        Args:
+            path: путь архива.
+            password: пароль шифрования или `None`.
+
+        Returns:
+            Непрозрачный объект профиля.
+        """
         return ProfileManager.load(path, password=password)
 
     async def import_profile(self, profile: object) -> None:
+        """Загружает профиль в браузер.
+
+        Args:
+            profile: объект профиля.
+        """
         context = self._connection.require_context()
         await ProfileManager.import_to_playwright(context, cast(BrowserProfile, profile))
 
@@ -415,39 +682,17 @@ class PlaywrightDriver:
         await route.continue_()
 
 
-def _region_from_box(box: object) -> VisionRegion:
-    if not isinstance(box, dict):
-        raise BrowserMcpError("Не удалось определить прямоугольник выбранного фрейма.")
-    try:
-        x = int(box["x"])
-        y = int(box["y"])
-        width = int(box["width"])
-        height = int(box["height"])
-    except (KeyError, TypeError, ValueError, OverflowError) as exc:
-        raise BrowserMcpError("Некорректный прямоугольник выбранного фрейма.") from exc
-    if x < 0 or y < 0 or width < 1 or height < 1:
-        raise BrowserMcpError("Прямоугольник выбранного фрейма находится вне экрана.")
-    return VisionRegion(x=x, y=y, width=width, height=height)
+def __getattr__(name: str) -> Any:
+    """Лениво отдаёт адаптер из `playwright_backend` без циклического импорта.
 
+    Args:
+        name: имя атрибута модуля.
 
-class PlaywrightAdapter(BrowserAdapterBase):
-    """Адаптер Playwright с интеграцией browser-stealth."""
+    Returns:
+        Запрошенный объект.
+    """
+    if name == "PlaywrightAdapter":
+        from browser_stealth_mcp.browser.playwright_backend import PlaywrightAdapter
 
-    def __init__(self, settings: Settings, policy: URLPolicy | None = None) -> None:
-        super().__init__(settings, policy, driver_factory=self._create_driver)
-
-    def _create_driver(self, settings: Settings, policy: URLPolicy) -> PlaywrightDriver:
-        return PlaywrightDriver(
-            settings,
-            policy=policy,
-            on_page=self._register_page,
-            has_pages=lambda: bool(self._pages),
-            on_context_closed=self._handle_context_closed,
-        )
-
-    @property
-    def _connection(self) -> PlaywrightConnection:
-        return cast(PlaywrightDriver, self._driver).connection
-
-
-__all__ = ["PlaywrightAdapter", "PlaywrightDriver"]
+        return PlaywrightAdapter
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

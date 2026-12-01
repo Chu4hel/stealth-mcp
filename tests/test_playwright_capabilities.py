@@ -184,6 +184,12 @@ class _FakeAdapterBase:
         assert self._active_tab_id is not None
         return self._pages[self._active_tab_id]
 
+    async def _move_cursor(self, page: Any, x: float, y: float) -> None:
+        return None
+
+    async def _move_cursor_to_locator(self, page: Any, locator: Any | None) -> None:
+        return None
+
     async def _status_unlocked(self) -> dict[str, Any]:
         page = await self._require_page()
         return {"url": page.url, "active_tab_id": self._active_tab_id}

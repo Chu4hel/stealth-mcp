@@ -4,21 +4,18 @@
 Запуск, снимки экрана и каскадный поиск берутся из `browser-stealth`, который
 поддерживает nodriver нативно. Операции, которых нет в CDP-модели этого
 драйвера (вложенные фреймы, скачивание по клику), завершаются понятной
-ошибкой `BrowserMcpError` вместо тихой подмены поведения.
+ошибкой `BrowserMcpError`. Локаторы живут в `nodriver_locators`, профиль —
+в `nodriver_profile`, обвязка адаптера — в `nodriver_backend`.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any, Literal, cast
 
 from browser_stealth import (
-    BrowserProfile,
-    ProfileManager,
     async_click,
     async_scroll_to,
     async_type_text,
@@ -39,9 +36,15 @@ from browser_stealth_mcp.browser.driver import (
     FrameHandle,
     FrameInfo,
     LocatorContext,
-    LocatorHandle,
     TabHandle,
 )
+from browser_stealth_mcp.browser.drivers.nodriver_dialogs import NodriverDialogsMixin
+from browser_stealth_mcp.browser.drivers.nodriver_locators import (
+    _dispatch_key,
+    _NodriverContext,
+    _NodriverLocator,
+)
+from browser_stealth_mcp.browser.drivers.nodriver_profile import NodriverProfileMixin
 from browser_stealth_mcp.browser.proxy_config import ProxyConfig, parse_proxy_server
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
@@ -54,30 +57,7 @@ _FRAME_UNSUPPORTED = "Вложенные фреймы не поддержива�
 _DOWNLOAD_UNSUPPORTED = (
     "Скачивание файлов по действию в браузере не поддерживается бэкендом nodriver."
 )
-
-
-def _xpath_literal(value: str) -> str:
-    """Кодирует строку в XPath-литерал с учётом кавычек."""
-    if "'" not in value:
-        return f"'{value}'"
-    if '"' not in value:
-        return f'"{value}"'
-    parts = ', "\'", '.join(f"'{part}'" for part in value.split("'"))
-    return f"concat({parts})"
-
-
-def _js_collection(selector: str | None, xpath: str | None) -> str:
-    """Строит JS-выражение, возвращающее массив найденных элементов."""
-    if xpath is not None:
-        literal = json.dumps(xpath, ensure_ascii=False)
-        return (
-            "(function(){const snap=document.evaluate("
-            + literal
-            + ",document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null);"
-            "const out=[];for(let i=0;i<snap.snapshotLength;i++)"
-            "out.push(snap.snapshotItem(i));return out;})()"
-        )
-    return f"[...document.querySelectorAll({json.dumps(selector or 'html')})]"
+_INIT_SCRIPT_UNSUPPORTED = "Скрипты для новых документов не поддерживаются бэкендом nodriver."
 
 
 class _ScreenshotSource:
@@ -87,245 +67,19 @@ class _ScreenshotSource:
         self._tab = tab
 
     async def screenshot(self, **kwargs: Any) -> bytes:
+        """Возвращает PNG со снимком видимой области.
+
+        Args:
+            **kwargs: параметры снимка (игнорируются).
+
+        Returns:
+            PNG-изображение в байтах.
+        """
         data = await capture_screenshot(self._tab, as_base64=True)
         return base64.b64decode(data)
 
 
-class _NodriverLocator:
-    """Локатор nodriver: CSS-селектор или XPath с индексом совпадения."""
-
-    def __init__(
-        self,
-        tab: Tab,
-        *,
-        selector: str | None = None,
-        xpath: str | None = None,
-        index: int = 0,
-        timeout_ms: int = 30000,
-    ) -> None:
-        self._tab = tab
-        self._selector = selector
-        self._xpath = xpath
-        self._index = index
-        self._timeout_ms = timeout_ms
-
-    @property
-    def first(self) -> _NodriverLocator:
-        return self.nth(0)
-
-    def nth(self, index: int) -> _NodriverLocator:
-        return _NodriverLocator(
-            self._tab,
-            selector=self._selector,
-            xpath=self._xpath,
-            index=index,
-            timeout_ms=self._timeout_ms,
-        )
-
-    def locator(self, selector: str) -> _NodriverLocator:
-        if self._xpath is not None:
-            raise BrowserMcpError("Вложенный локатор недоступен после поиска по тексту или роли.")
-        base = self._selector or "html"
-        return _NodriverLocator(
-            self._tab,
-            selector=f"{base} {selector}",
-            index=self._index,
-            timeout_ms=self._timeout_ms,
-        )
-
-    def _describe(self) -> str:
-        return self._xpath if self._xpath is not None else str(self._selector)
-
-    async def _elements(self) -> list[Any]:
-        if self._xpath is not None:
-            found = await self._tab.xpath(self._xpath)
-        else:
-            found = await self._tab.query_selector_all(self._selector or "html")
-        return [item for item in found if item is not None]
-
-    async def _element(self, timeout: int | None = None) -> Any:
-        limit = self._timeout_ms if timeout is None else timeout
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + limit / 1000
-        while True:
-            items = await self._elements()
-            if self._index < len(items):
-                return items[self._index]
-            if loop.time() >= deadline:
-                raise BrowserMcpError(f"Элемент не найден: {self._describe()}.")
-            await asyncio.sleep(0.1)
-
-    async def _run(self, body: str) -> Any:
-        script = (
-            "(() => { const els = "
-            + _js_collection(self._selector, self._xpath)
-            + f"; const el = els[{self._index}]; if (!el) return null; {body} }})()"
-        )
-        return await self._tab.evaluate(script)
-
-    async def count(self) -> int:
-        return len(await self._elements())
-
-    async def is_visible(self) -> bool:
-        visible = await self._run(
-            "const style=getComputedStyle(el);"
-            "return !el.hidden && style.visibility!=='hidden'"
-            " && style.display!=='none' && el.getClientRects().length>0;"
-        )
-        return bool(visible)
-
-    async def wait_for(self, *, state: str, timeout: int) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout / 1000
-        while True:
-            ready = (await self.count()) == 0 if state == "hidden" else await self.is_visible()
-            if ready:
-                return
-            if loop.time() >= deadline:
-                raise BrowserMcpError(f"Элемент {self._describe()} не дождался состояния {state}.")
-            await asyncio.sleep(0.1)
-
-    async def bounding_box(self) -> dict[str, float] | None:
-        box = await self._run(
-            "const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};"
-        )
-        if not isinstance(box, dict):
-            return None
-        return {key: float(value) for key, value in box.items()}
-
-    async def click(self, *, button: Button = "left", timeout: int | None = None) -> None:
-        element = await self._element(timeout)
-        await element.scroll_into_view()
-        await element.mouse_click(button=button)
-
-    async def fill(self, value: str) -> None:
-        element = await self._element()
-        await element.clear_input()
-        await element.send_keys(value)
-
-    async def press(self, key: str) -> None:
-        await self._element()
-        await _dispatch_key(self._tab, key)
-
-    async def press_sequentially(self, text: str) -> None:
-        element = await self._element()
-        await element.send_keys(text)
-
-    async def select_option(self, *, value: str | None, label: str | None) -> None:
-        if value is not None:
-            matcher = f"o => o.value === {json.dumps(value)}"
-        elif label is not None:
-            matcher = f"o => (o.label || o.text || '').trim() === {json.dumps(label)}"
-        else:
-            raise BrowserMcpError("Для выбора опции укажите value или label.")
-        await self._run(
-            f"const opt=[...el.options].find({matcher});"
-            "if (!opt) return false;"
-            "el.value = opt.value;"
-            "el.dispatchEvent(new Event('input',{bubbles:true}));"
-            "el.dispatchEvent(new Event('change',{bubbles:true}));"
-            "return true;"
-        )
-
-    async def scroll_into_view_if_needed(self) -> None:
-        element = await self._element()
-        await element.scroll_into_view()
-
-    async def set_input_files(self, files: str | list[str], *, timeout: int | None = None) -> None:
-        element = await self._element(timeout)
-        paths = [files] if isinstance(files, str) else files
-        await element.send_file(*paths)
-
-    async def hover(self, *, timeout: int | None = None) -> None:
-        element = await self._element(timeout)
-        await element.scroll_into_view()
-        await element.mouse_move()
-
-    async def drag_to(self, target: LocatorHandle, *, timeout: int | None = None) -> None:
-        source = await self._element(timeout)
-        destination = await cast(_NodriverLocator, target)._element(timeout)
-        await source.mouse_drag(destination)
-
-    async def inner_text(self, *, timeout: int | None = None) -> str:
-        text = await self._run("return (el.innerText || el.textContent || '').trim();")
-        return "" if text is None else str(text)
-
-    async def input_value(self, *, timeout: int | None = None) -> str:
-        value = await self._run("return 'value' in el ? el.value : '';")
-        return "" if value is None else str(value)
-
-    async def get_attribute(self, name: str, *, timeout: int | None = None) -> str | None:
-        value = await self._run(f"return el.getAttribute({json.dumps(name)});")
-        return None if value is None else str(value)
-
-    async def evaluate_all(self, expression: str) -> Any:
-        script = (
-            "(() => { const els = "
-            + _js_collection(self._selector, self._xpath)
-            + f"; return els.map({expression}); }})()"
-        )
-        return await self._tab.evaluate(script)
-
-
-class _NodriverContext:
-    """Контекст поиска вкладки: CSS, роль, текст и подпись поля."""
-
-    def __init__(self, tab: Tab, *, timeout_ms: int) -> None:
-        self._tab = tab
-        self._timeout_ms = timeout_ms
-
-    def locator(self, selector: str) -> LocatorHandle:
-        return _NodriverLocator(self._tab, selector=selector, timeout_ms=self._timeout_ms)
-
-    def _wrap(self, xpath: str) -> LocatorHandle:
-        return _NodriverLocator(self._tab, xpath=xpath, timeout_ms=self._timeout_ms)
-
-    def get_by_role(
-        self, role: str, *, name: str | None = None, exact: bool | None = None
-    ) -> LocatorHandle:
-        literal = _xpath_literal(role)
-        xpath = f"//*[@role={literal} or name()={literal}]"
-        if name is not None:
-            normalized = _xpath_literal(" ".join(name.split()))
-            if exact:
-                xpath += (
-                    f"[normalize-space(@aria-label)={normalized}"
-                    f" or normalize-space(.)={normalized}]"
-                )
-            else:
-                xpath += (
-                    f"[contains(normalize-space(@aria-label),{normalized})"
-                    f" or contains(normalize-space(.),{normalized})]"
-                )
-        return self._wrap(xpath)
-
-    def get_by_text(self, text: str, *, exact: bool | None = None) -> LocatorHandle:
-        normalized = _xpath_literal(" ".join(text.split()))
-        if exact:
-            match = f"normalize-space(.)={normalized}"
-        else:
-            match = f"contains(normalize-space(.),{normalized})"
-        return self._wrap(f"//*[{match}][not(.//*[{match}])]")
-
-    def get_by_label(self, name: str, *, exact: bool | None = None) -> LocatorHandle:
-        normalized = _xpath_literal(" ".join(name.split()))
-        if exact:
-            match = f"//label[normalize-space(.)={normalized}]"
-        else:
-            match = f"//label[contains(normalize-space(.),{normalized})]"
-        fields = ("input", "textarea", "select")
-        branches = [f"{match}//{tag}" for tag in fields]
-        branches.extend(f"{match}/following::{tag}[1]" for tag in fields)
-        return self._wrap(" | ".join(branches))
-
-
-async def _dispatch_key(tab: Tab, key: str) -> None:
-    """Отправляет нажатие и отпускание клавиши через CDP."""
-    await tab.send(cdp.input_.dispatch_key_event(type_="keyDown", key=key))
-    await tab.send(cdp.input_.dispatch_key_event(type_="keyUp", key=key))
-
-
-class NodriverDriver:
+class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
     """Драйвер вкладок nodriver под протокол `BrowserDriver`."""
 
     def __init__(
@@ -346,10 +100,9 @@ class NodriverDriver:
         self._tab: Tab | None = None
         self._connection_mode: ConnectionMode | None = None
         self._close_callbacks: dict[int, list[Callable[[TabHandle], None]]] = {}
-        self._dialog_choices: dict[int, Any] = {}
-        self._dialog_pages: set[int] = set()
         self._mouse_positions: dict[int, tuple[float, float]] = {}
         self._profile_dir = settings.effective_profile_dir
+        self._reset_dialogs()
 
     async def launch(
         self,
@@ -357,6 +110,15 @@ class NodriverDriver:
         connection_mode: ConnectionMode | None = None,
         cdp_endpoint: str | None = None,
     ) -> None:
+        """Запускает собственный браузер nodriver.
+
+        Args:
+            connection_mode: режим подключения; поддерживается только запуск.
+            cdp_endpoint: адрес CDP; не поддерживается бэкендом.
+
+        Raises:
+            BrowserMcpError: запрошено подключение к внешнему Chromium.
+        """
         endpoint = cdp_endpoint or self._settings.cdp_endpoint
         mode = connection_mode or self._settings.connection_mode
         if endpoint is not None or mode in {"attach", "auto"}:
@@ -383,19 +145,24 @@ class NodriverDriver:
             self._on_page(tab)
 
     async def close(self) -> None:
+        """Останавливает браузер и очищает состояние драйвера."""
         if self._browser is not None:
             await self._browser.stop()
         self._browser = None
         self._tab = None
         self._connection_mode = None
         self._close_callbacks.clear()
-        self._dialog_choices.clear()
-        self._dialog_pages.clear()
+        self._reset_dialogs()
         self._mouse_positions.clear()
         if self._on_context_closed is not None:
             self._on_context_closed()
 
     def state(self) -> DriverState:
+        """Возвращает состояние подключения nodriver.
+
+        Returns:
+            Снимок состояния драйвера.
+        """
         proxy: ProxyConfig | None = parse_proxy_server(
             self._settings.proxy_server.get_secret_value()
             if self._settings.proxy_server is not None
@@ -412,57 +179,152 @@ class NodriverDriver:
         )
 
     def ensure_ready(self) -> None:
+        """Требует, чтобы браузер был запущен.
+
+        Raises:
+            BrowserMcpError: браузер nodriver не запущен.
+        """
         if self._browser is None:
             raise BrowserMcpError("Браузер nodriver не запущен.")
 
     async def new_page(self) -> TabHandle:
+        """Создаёт вкладку.
+
+        Returns:
+            Дескриптор новой вкладки.
+        """
         self.ensure_ready()
         tab: Tab = await self._browser.get("about:blank", new_tab=True)
         self._tab = tab
         return cast(TabHandle, tab)
 
     def on_close(self, page: TabHandle, callback: Callable[[TabHandle], None]) -> None:
+        """Подписывается на закрытие вкладки.
+
+        Args:
+            page: вкладка браузера.
+            callback: обработчик закрытия.
+        """
         self._close_callbacks.setdefault(id(page), []).append(callback)
 
     async def bring_to_front(self, page: TabHandle) -> None:
+        """Активирует вкладку.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Tab, page).bring_to_front()
 
     async def close_page(self, page: TabHandle) -> None:
+        """Закрывает вкладку и вызывает подписчиков закрытия.
+
+        Args:
+            page: вкладка браузера.
+        """
         for callback in self._close_callbacks.pop(id(page), []):
             callback(page)
         await cast(Tab, page).close()
 
     def url(self, page: TabHandle) -> str:
+        """Возвращает адрес вкладки.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            Текущий URL.
+        """
         target = getattr(page, "target", None)
         return str(getattr(target, "url", "") or "")
 
     async def title(self, page: TabHandle) -> str | None:
+        """Возвращает заголовок вкладки или None.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            Заголовок или `None`.
+        """
         value = await cast(Tab, page).evaluate("document.title")
         return None if value is None else str(value)
 
     async def goto(
         self, page: TabHandle, url: str, *, wait_until: WaitUntil = "domcontentloaded"
     ) -> None:
+        """Переходит по адресу.
+
+        Args:
+            page: вкладка браузера.
+            url: адрес перехода.
+            wait_until: условие загрузки (nodriver ждёт загрузки документа).
+        """
         await cast(Tab, page).get(url)
 
     async def go_back(self, page: TabHandle) -> None:
+        """Переходит назад в истории.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Tab, page).back()
 
     async def go_forward(self, page: TabHandle) -> None:
+        """Переходит вперёд в истории.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Tab, page).forward()
 
     async def reload(self, page: TabHandle) -> None:
+        """Перезагружает вкладку.
+
+        Args:
+            page: вкладка браузера.
+        """
         await cast(Tab, page).reload()
 
     def locator_context(self, page: TabHandle, frame: FrameHandle | None = None) -> LocatorContext:
+        """Возвращает контекст поиска для вкладки.
+
+        Args:
+            page: вкладка браузера.
+            frame: выбранный фрейм; nodriver их не поддерживает.
+
+        Returns:
+            Контекст поиска элементов.
+
+        Raises:
+            BrowserMcpError: передан фрейм.
+        """
         if frame is not None:
             raise BrowserMcpError(_FRAME_UNSUPPORTED)
         return _NodriverContext(cast(Tab, page), timeout_ms=self._settings.action_timeout_ms)
 
     def validate_frame(self, page: TabHandle, frame: FrameHandle) -> None:
+        """Сообщает, что фреймы не поддерживаются.
+
+        Args:
+            page: вкладка браузера.
+            frame: выбранный фрейм.
+
+        Raises:
+            BrowserMcpError: всегда, возможность недоступна для бэкенда.
+        """
         raise BrowserMcpError(_FRAME_UNSUPPORTED)
 
     async def snapshot(self, page: TabHandle, *, max_nodes: int, text_limit: int) -> dict[str, Any]:
+        """Возвращает семантический снимок страницы.
+
+        Args:
+            page: вкладка браузера.
+            max_nodes: предел числа узлов.
+            text_limit: предел длины текста узла.
+
+        Returns:
+            Снимок страницы в виде словаря.
+        """
         return await snapshot(cast(Tab, page), max_nodes=max_nodes, text_limit=text_limit)
 
     async def find(
@@ -475,6 +337,19 @@ class NodriverDriver:
         exact: bool,
         limit: int,
     ) -> Any:
+        """Ищет элементы по тексту, роли или селектору.
+
+        Args:
+            page: вкладка браузера.
+            text: искомый текст.
+            role: ARIA-роль.
+            selector: CSS-селектор.
+            exact: требовать точного совпадения.
+            limit: предел числа результатов.
+
+        Returns:
+            Список найденных элементов.
+        """
         return await find(
             cast(Tab, page),
             text=text,
@@ -485,6 +360,15 @@ class NodriverDriver:
         )
 
     async def extract_text(self, page: TabHandle, *, max_chars: int) -> dict[str, Any]:
+        """Извлекает видимый текст страницы.
+
+        Args:
+            page: вкладка браузера.
+            max_chars: предел длины текста.
+
+        Returns:
+            Текст и признак усечения.
+        """
         raw = await cast(Tab, page).evaluate("document.body ? document.body.innerText : ''")
         text = "" if raw is None else str(raw)
         truncated = len(text) > max_chars
@@ -495,13 +379,43 @@ class NodriverDriver:
         }
 
     async def content(self, page: TabHandle) -> str:
+        """Возвращает HTML-содержимое страницы.
+
+        Args:
+            page: вкладка браузера.
+
+        Returns:
+            HTML страницы.
+        """
         return str(await cast(Tab, page).get_content())
 
     async def evaluate(self, page: TabHandle, script: str, arg: Any = None) -> Any:
+        """Выполняет JavaScript на странице.
+
+        Args:
+            page: вкладка браузера.
+            script: исходный текст JavaScript.
+            arg: аргумент, передаваемый в скрипт.
+
+        Returns:
+            Результат вычисления.
+        """
         tab = cast(Tab, page)
         if arg is None:
             return await tab.evaluate(script)
         return await tab.evaluate(f"({script})({json.dumps(arg, ensure_ascii=False)})")
+
+    async def add_init_script(self, page: TabHandle, script: str) -> None:
+        """Сообщает, что nodriver не умеет регистрировать скрипты новых документов.
+
+        Args:
+            page: вкладка браузера.
+            script: исходный текст JavaScript.
+
+        Raises:
+            BrowserMcpError: всегда, возможность недоступна для бэкенда.
+        """
+        raise BrowserMcpError(_INIT_SCRIPT_UNSUPPORTED)
 
     async def screenshot(
         self,
@@ -510,6 +424,16 @@ class NodriverDriver:
         full_page: bool,
         image_format: Literal["png", "jpeg"],
     ) -> bytes:
+        """Снимает экран вкладки.
+
+        Args:
+            page: вкладка браузера.
+            full_page: снимать страницу целиком.
+            image_format: формат изображения.
+
+        Returns:
+            Байты изображения.
+        """
         data = await capture_screenshot(
             cast(Tab, page),
             full_page=full_page,
@@ -527,6 +451,15 @@ class NodriverDriver:
         y: int | None,
         button: Button,
     ) -> None:
+        """Кликает с траекторией движения указателя.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор цели.
+            x: координата X клика.
+            y: координата Y клика.
+            button: кнопка мыши.
+        """
         await async_click(cast(Tab, page), selector=selector, x=x, y=y, button=button)
 
     async def humanized_type(
@@ -539,6 +472,16 @@ class NodriverDriver:
         speed_wpm: int,
         paste_threshold: int,
     ) -> None:
+        """Вводит текст с человеческой скоростью и опечатками.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор поля.
+            text: вводимый текст.
+            error_rate: доля опечаток.
+            speed_wpm: скорость ввода в словах в минуту.
+            paste_threshold: длина текста для перехода на вставку.
+        """
         await async_type_text(
             cast(Tab, page),
             selector,
@@ -549,13 +492,33 @@ class NodriverDriver:
         )
 
     async def humanized_scroll(self, page: TabHandle, x: int, y: int) -> None:
+        """Прокручивает страницу плавными шагами.
+
+        Args:
+            page: вкладка браузера.
+            x: горизонтальное смещение.
+            y: вертикальное смещение.
+        """
         await async_scroll_to(cast(Tab, page), x, y)
 
     async def mouse_move(self, page: TabHandle, x: float, y: float, *, steps: int = 1) -> None:
+        """Перемещает указатель в координаты.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X.
+            y: координата Y.
+            steps: число промежуточных шагов.
+        """
         self._mouse_positions[id(page)] = (x, y)
         await cast(Tab, page).mouse_move(x, y, steps=steps)
 
     async def mouse_down(self, page: TabHandle) -> None:
+        """Зажимает кнопку мыши в последней известной точке.
+
+        Args:
+            page: вкладка браузера.
+        """
         x, y = self._mouse_positions.get(id(page), (0.0, 0.0))
         await cast(Tab, page).send(
             cdp.input_.dispatch_mouse_event(
@@ -569,6 +532,11 @@ class NodriverDriver:
         )
 
     async def mouse_up(self, page: TabHandle) -> None:
+        """Отпускает кнопку мыши в последней известной точке.
+
+        Args:
+            page: вкладка браузера.
+        """
         x, y = self._mouse_positions.get(id(page), (0.0, 0.0))
         await cast(Tab, page).send(
             cdp.input_.dispatch_mouse_event(
@@ -584,40 +552,51 @@ class NodriverDriver:
     async def mouse_click(
         self, page: TabHandle, x: float, y: float, *, button: Button = "left"
     ) -> None:
+        """Кликает по координатам.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X.
+            y: координата Y.
+            button: кнопка мыши.
+        """
         self._mouse_positions[id(page)] = (x, y)
         await cast(Tab, page).mouse_click(x, y, button=button)
 
     async def keyboard_press(self, page: TabHandle, key: str) -> None:
+        """Нажимает клавишу на странице.
+
+        Args:
+            page: вкладка браузера.
+            key: имя клавиши.
+        """
         await _dispatch_key(cast(Tab, page), key)
 
     async def keyboard_insert_text(self, page: TabHandle, text: str) -> None:
+        """Вставляет текст без эмуляции нажатий.
+
+        Args:
+            page: вкладка браузера.
+            text: вставляемый текст.
+        """
         await cast(Tab, page).send(cdp.input_.insert_text(text=text))
-
-    def attach_dialogs(self, page: TabHandle, choice: Any) -> None:
-        tab = cast(Tab, page)
-        self._dialog_choices[id(tab)] = choice
-        if id(tab) in self._dialog_pages:
-            return
-        self._dialog_pages.add(id(tab))
-
-        def on_opened(event: Any) -> None:
-            asyncio.get_running_loop().create_task(self._handle_dialog(tab, event))
-
-        tab.add_handler(cdp.page.JavascriptDialogOpening, on_opened)
-
-    async def _handle_dialog(self, tab: Tab, event: Any) -> None:
-        choice = self._dialog_choices.get(id(tab))
-        if choice is None:
-            return
-        action = choice.action or "dismiss"
-        prompt = choice.prompt_text if action == "accept" else None
-        await tab.send(
-            cdp.page.handle_java_script_dialog(accept=action == "accept", prompt_text=prompt)
-        )
 
     async def expect_download(
         self, page: TabHandle, action: Callable[[], Awaitable[None]], timeout_ms: int
     ) -> Any:
+        """Сообщает, что скачивание по действию не поддерживается.
+
+        Args:
+            page: вкладка браузера.
+            action: действие, запускающее скачивание.
+            timeout_ms: таймаут ожидания в миллисекундах.
+
+        Raises:
+            BrowserMcpError: всегда, возможность недоступна для бэкенда.
+
+        Returns:
+            Ничего: метод всегда завершается ошибкой.
+        """
         raise BrowserMcpError(_DOWNLOAD_UNSUPPORTED)
 
     async def select_frame(
@@ -628,46 +607,52 @@ class NodriverDriver:
         name: str | None,
         url: str | None,
     ) -> FrameInfo | None:
+        """Сообщает, что фреймы не поддерживаются.
+
+        Args:
+            page: вкладка браузера.
+            selector: CSS-селектор фрейма.
+            name: имя фрейма.
+            url: адрес фрейма.
+
+        Raises:
+            BrowserMcpError: всегда, возможность недоступна для бэкенда.
+
+        Returns:
+            Ничего: метод всегда завершается ошибкой.
+        """
         raise BrowserMcpError(_FRAME_UNSUPPORTED)
 
     async def vision_target(
         self, page: TabHandle, frame: FrameHandle | None
     ) -> tuple[Any, VisionRegion | None]:
+        """Возвращает источник снимка для OCR текущей вкладки.
+
+        Args:
+            page: вкладка браузера.
+            frame: выбранный фрейм; nodriver их не поддерживает.
+
+        Returns:
+            Источник снимка и `None` вместо области фрейма.
+
+        Raises:
+            BrowserMcpError: передан фрейм.
+        """
         if frame is not None:
             raise BrowserMcpError(_FRAME_UNSUPPORTED)
         return _ScreenshotSource(cast(Tab, page)), None
-
-    async def export_profile(self) -> object:
-        tab = self._tab
-        if tab is None:
-            raise BrowserMcpError("Браузер nodriver не запущен.")
-        return await _export_profile(tab)
-
-    def write_profile(self, profile: object, path: Path, password: str | None) -> None:
-        ProfileManager.save(cast(BrowserProfile, profile), path, password=password)
-
-    def read_profile(self, path: Path, password: str | None) -> object:
-        return ProfileManager.load(path, password=password)
-
-    async def import_profile(self, profile: object) -> None:
-        tab = self._tab
-        if tab is None:
-            raise BrowserMcpError("Браузер nodriver не запущен.")
-        await _import_profile(tab, cast(BrowserProfile, profile))
-
-
-async def _export_profile(tab: Tab) -> object:
-    return await ProfileManager.export_from_nodriver(tab)
-
-
-async def _import_profile(tab: Tab, profile: BrowserProfile) -> None:
-    await ProfileManager.import_to_nodriver(tab, profile)
 
 
 class NodriverAdapter(BrowserAdapterBase):
     """Адаптер nodriver с той же оркестрацией, что и Playwright."""
 
     def __init__(self, settings: Settings, policy: URLPolicy | None = None) -> None:
+        """Создаёт адаптер и фабрику драйвера.
+
+        Args:
+            settings: настройки сервера.
+            policy: политика URL или `None` для политики из настроек.
+        """
         super().__init__(settings, policy, driver_factory=self._create_driver)
 
     def _create_driver(self, settings: Settings, policy: URLPolicy) -> NodriverDriver:
@@ -680,4 +665,11 @@ class NodriverAdapter(BrowserAdapterBase):
         )
 
 
-__all__ = ["NodriverAdapter", "NodriverDriver"]
+__all__ = [
+    "NodriverAdapter",
+    "NodriverDriver",
+    "_NodriverContext",
+    "_NodriverLocator",
+    "_ScreenshotSource",
+    "_dispatch_key",
+]

@@ -46,7 +46,11 @@ if TYPE_CHECKING:
 
         async def _navigate_unlocked(self, url: str) -> None: ...
 
-        def _register_page(self, page: TabHandle) -> None: ...
+        async def _move_cursor_to_locator(self, page: TabHandle, locator: Any | None) -> None: ...
+
+        async def _move_cursor(self, page: TabHandle, x: float | None, y: float | None) -> None: ...
+
+        def _register_page(self, page: TabHandle, *, owned: bool | None = None) -> None: ...
 
         @property
         def action(self) -> DialogAction | None: ...
@@ -114,10 +118,13 @@ class BrowserCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 self.settings.action_timeout_ms,
             )
             if resolution.locator is not None:
+                page = await self._require_page()
+                await self._move_cursor_to_locator(page, resolution.locator)
                 await resolution.locator.hover(timeout=self.settings.action_timeout_ms)
             else:
                 page = await self._require_page()
                 point = self._require_point(resolution)
+                await self._move_cursor(page, *point)
                 await self._driver.mouse_move(page, *point)
             return await self._status_unlocked()
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Literal
 
 from browser_stealth_mcp.browser.base import BrowserAdapterBase
-from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
+from browser_stealth_mcp.browser.playwright_backend import PlaywrightAdapter
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 
@@ -53,7 +53,15 @@ CAPABILITIES: dict[str, frozenset[str]] = {
 
 
 def create_adapter(settings: Settings, policy: URLPolicy | None = None) -> BrowserAdapterBase:
-    """Создаёт адаптер выбранного в настройках бэкенда."""
+    """Создаёт адаптер выбранного в настройках бэкенда.
+
+    Args:
+        settings: настройки сервера.
+        policy: политика URL или `None` для политики из настроек.
+
+    Returns:
+        Готовый к работе адаптер браузера.
+    """
     if settings.browser_backend == "nodriver":
         from browser_stealth_mcp.browser.drivers.nodriver import NodriverAdapter
 
@@ -62,12 +70,27 @@ def create_adapter(settings: Settings, policy: URLPolicy | None = None) -> Brows
 
 
 def supports(backend: str, capability: str) -> bool:
-    """Проверяет, поддерживает ли бэкенд возможность нативно."""
+    """Проверяет, поддерживает ли бэкенд возможность нативно.
+
+    Args:
+        backend: имя бэкенда (`playwright` или `nodriver`).
+        capability: имя возможности.
+
+    Returns:
+        `True`, если возможность поддержана.
+    """
     return capability in CAPABILITIES.get(backend, frozenset())
 
 
 def describe_capabilities(backend: str) -> dict[str, bool]:
-    """Возвращает словарь поддержки возможностей для отчётов и статуса."""
+    """Возвращает словарь поддержки возможностей для отчётов и статуса.
+
+    Args:
+        backend: имя бэкенда.
+
+    Returns:
+        Словарь «возможность → поддержана».
+    """
     available = CAPABILITIES.get(backend, frozenset())
     return {name: name in available for name in sorted(_ALL_CAPABILITIES)}
 

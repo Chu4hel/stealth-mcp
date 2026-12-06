@@ -46,7 +46,11 @@ class CookieSpec(BaseModel):
         return self
 
     def as_browser_dict(self) -> dict[str, Any]:
-        """Представление cookie без пустых полей для драйвера."""
+        """Представление cookie без пустых полей для драйвера.
+
+        Returns:
+            Словарь с заполненными полями cookie в общем для драйверов виде.
+        """
         payload: dict[str, Any] = {
             "name": self.name,
             "value": self.value,

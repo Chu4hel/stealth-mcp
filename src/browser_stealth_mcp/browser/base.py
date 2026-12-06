@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
@@ -19,16 +18,15 @@ from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.browser.driver import (
     BrowserDriver,
     DialogAction,
-    LocatorContext,
     TabHandle,
 )
 from browser_stealth_mcp.browser.errors import translate_errors
-from browser_stealth_mcp.browser.locators import LocatorResolution
 from browser_stealth_mcp.browser.page_kind import (
     PageState,
     classify_page,
     markup_probe_script,
 )
+from browser_stealth_mcp.browser.playwright_actions import BrowserActionsMixin
 from browser_stealth_mcp.browser.playwright_assertions import (
     BrowserAssertionsMixin,
 )
@@ -36,18 +34,13 @@ from browser_stealth_mcp.browser.playwright_capabilities import (
     BrowserCapabilitiesMixin,
 )
 from browser_stealth_mcp.browser.playwright_tabs import BrowserTabsMixin
+from browser_stealth_mcp.browser.playwright_waits import BrowserWaitsMixin
 from browser_stealth_mcp.browser.proxy_config import masked_proxy
 from browser_stealth_mcp.browser.screenshot import BrowserScreenshotMixin
 from browser_stealth_mcp.browser.session_state import BrowserSessionStateMixin
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
-from browser_stealth_mcp.core.contracts import LocatorSpec
-from browser_stealth_mcp.core.errors import (
-    BrowserBlockedError,
-    BrowserMcpError,
-    BrowserNotFoundError,
-    BrowserTimeoutError,
-)
+from browser_stealth_mcp.core.errors import BrowserMcpError
 
 logger = setup_logger(__name__, file_logging=False)
 
@@ -56,6 +49,8 @@ class BrowserAdapterBase(
     BrowserTabsMixin,
     BrowserSessionStateMixin,
     BrowserCapabilitiesMixin,
+    BrowserActionsMixin,
+    BrowserWaitsMixin,
     BrowserAssertionsMixin,
     BrowserScreenshotMixin,
     BrowserCanvasFramesMixin,
@@ -196,220 +191,6 @@ class BrowserAdapterBase(
                 limit=limit,
             )
 
-    async def click(
-        self,
-        *,
-        selector: str | None,
-        x: int | None,
-        y: int | None,
-        button: Literal["left", "right", "middle"],
-        fallback_locator: LocatorSpec | None = None,
-        dialog_action: Literal["accept", "dismiss"] | None = None,
-        dialog_text: str | None = None,
-    ) -> dict[str, Any]:
-        """Кликает по элементу или координатам с резервным локатором и диалогом.
-
-        Returns:
-            Состояние браузера после выполнения клика.
-        """
-        async with self._lock, translate_errors("клик"):
-            if selector is None and (x is None or y is None):
-                raise BrowserMcpError("Укажите selector или обе координаты x и y.")
-            if (x is None) != (y is None):
-                raise BrowserMcpError("Координаты x и y должны быть указаны вместе.")
-            if dialog_action is not None:
-                self._dialog_action = dialog_action
-                self._dialog_text = dialog_text if dialog_action == "accept" else None
-            page = await self._require_page()
-            if selector is not None:
-                context = await self._locator_context()
-                resolution = await self._resolve_action(
-                    context,
-                    selector,
-                    fallback_locator,
-                    self.settings.action_timeout_ms,
-                )
-                if resolution.point is not None:
-                    await self._move_cursor(page, *resolution.point)
-                    await self._driver.mouse_click(page, *resolution.point, button=button)
-                elif (
-                    self.settings.humanize
-                    and self._active_frame is None
-                    and resolution.strategy == "selector"
-                    and not resolution.healed
-                ):
-                    await self._move_cursor_to_locator(page, resolution.locator)
-                    await self._driver.humanized_click(
-                        page, selector=selector, x=None, y=None, button=button
-                    )
-                elif resolution.locator is not None:
-                    await self._move_cursor_to_locator(page, resolution.locator)
-                    await resolution.locator.click(button=button)
-                else:
-                    raise BrowserMcpError("Не удалось определить элемент для клика.")
-            elif self.settings.humanize:
-                await self._move_cursor(page, x, y)
-                await self._driver.humanized_click(page, selector=None, x=x, y=y, button=button)
-            elif x is not None and y is not None:
-                await self._move_cursor(page, x, y)
-                await self._driver.mouse_click(page, x, y, button=button)
-            return await self._status_unlocked()
-
-    async def type_text(
-        self,
-        *,
-        selector: str,
-        text: str,
-        clear: bool,
-        humanize: bool | None,
-        fallback_locator: LocatorSpec | None = None,
-    ) -> dict[str, Any]:
-        """Вводит текст с очисткой, гуманизацией и резервным локатором.
-
-        Returns:
-            Состояние браузера после ввода текста.
-        """
-        async with self._lock, translate_errors("ввод текста"):
-            page = await self._require_page()
-            context = await self._locator_context()
-            resolution = await self._resolve_action(
-                context,
-                selector,
-                fallback_locator,
-                self.settings.action_timeout_ms,
-            )
-            if resolution.locator is None:
-                if resolution.point is None:
-                    raise BrowserMcpError("Не удалось определить поле для ввода текста.")
-                await self._move_cursor(page, *resolution.point)
-                await self._driver.mouse_click(page, *resolution.point, button="left")
-                if clear:
-                    await self._driver.keyboard_press(page, "Control+A")
-                await self._driver.keyboard_insert_text(page, text)
-                return await self._status_unlocked()
-            locator = resolution.locator
-            await self._move_cursor_to_locator(page, locator)
-            await locator.scroll_into_view_if_needed()
-            if clear:
-                await locator.fill("")
-            use_humanize = self.settings.humanize if humanize is None else humanize
-            if (
-                use_humanize
-                and self._active_frame is None
-                and resolution.strategy == "selector"
-                and not resolution.healed
-            ):
-                await self._driver.humanized_type(
-                    page,
-                    selector,
-                    text,
-                    error_rate=self.settings.typing_error_rate,
-                    speed_wpm=round(self.settings.typing_speed_wpm),
-                    paste_threshold=120,
-                )
-            elif use_humanize:
-                await locator.press_sequentially(text)
-            else:
-                await locator.fill(text)
-            return await self._status_unlocked()
-
-    async def press(
-        self,
-        *,
-        selector: str,
-        key: str,
-        fallback_locator: LocatorSpec | None = None,
-    ) -> dict[str, Any]:
-        """Нажимает клавишу на элементе с резервным локатором.
-
-        Returns:
-            Состояние браузера после нажатия клавиши.
-        """
-        async with self._lock, translate_errors("нажатие клавиши"):
-            context = await self._locator_context()
-            resolution = await self._resolve_action(
-                context,
-                selector,
-                fallback_locator,
-                self.settings.action_timeout_ms,
-            )
-            if resolution.locator is None:
-                raise BrowserMcpError("Для нажатия клавиши требуется DOM-локатор.")
-            await resolution.locator.press(key)
-            return await self._status_unlocked()
-
-    async def select_option(
-        self,
-        *,
-        selector: str,
-        value: str | None,
-        label: str | None,
-        fallback_locator: LocatorSpec | None = None,
-    ) -> dict[str, Any]:
-        """Выбирает вариант по значению или подписи с резервным локатором.
-
-        Returns:
-            Состояние браузера после выбора варианта.
-        """
-        async with self._lock, translate_errors("выбор варианта"):
-            if (value is None) == (label is None):
-                raise BrowserMcpError("Укажите ровно одно из полей: value или label.")
-            context = await self._locator_context()
-            resolution = await self._resolve_action(
-                context,
-                selector,
-                fallback_locator,
-                self.settings.action_timeout_ms,
-            )
-            if resolution.locator is None:
-                raise BrowserMcpError("Для выбора option требуется DOM-локатор.")
-            await resolution.locator.select_option(value=value, label=label)
-            return await self._status_unlocked()
-
-    async def scroll(self, *, x: int | None, y: int | None) -> dict[str, Any]:
-        """Прокручивает страницу. Args: x: X; y: Y. Returns: состояние."""
-        async with self._lock, translate_errors("прокрутка"):
-            page = await self._require_page()
-            position = await self._driver.evaluate(
-                page, "[window.scrollX || 0, window.scrollY || 0]"
-            )
-            if not isinstance(position, list) or len(position) != 2:
-                raise BrowserMcpError("Не удалось определить текущую позицию прокрутки.")
-            target_x = int(position[0]) if x is None else x
-            target_y = int(position[1]) if y is None else y
-            if self.settings.humanize:
-                await self._driver.humanized_scroll(page, target_x, target_y)
-            else:
-                await self._driver.evaluate(
-                    page, "([x, y]) => window.scrollTo(x, y)", [target_x, target_y]
-                )
-            return await self._status_unlocked()
-
-    async def extract_text(self, *, max_chars: int) -> dict[str, Any]:
-        """Извлекает текст страницы. Args: max_chars: лимит. Returns: текст и метаданные."""
-        async with self._lock, translate_errors("извлечение текста"):
-            page = await self._require_page()
-            text = await self._driver.locator_context(page).locator("body").inner_text()
-            truncated = len(text) > max_chars
-            return {
-                "url": self._driver.url(page),
-                "title": await self._driver.title(page),
-                "text": text[:max_chars],
-                "truncated": truncated,
-                "total_chars": len(text),
-            }
-
-    async def evaluate(self, script: str) -> Any:
-        """Выполняет JavaScript. Args: script: код. Returns: результат."""
-        async with self._lock, translate_errors("выполнение JavaScript"):
-            if not self.settings.allow_evaluate:
-                raise BrowserMcpError(
-                    "Выполнение JavaScript отключено. "
-                    "Включите BROWSER_STEALTH_MCP_ALLOW_EVALUATE=true."
-                )
-            page = await self._require_page()
-            return await self._driver.evaluate(page, script)
-
     async def new_tab(self, url: str | None = None) -> dict[str, Any]:
         """Создаёт вкладку и открывает адрес. Args: url: адрес или None. Returns: состояние."""
         async with self._lock, translate_errors("создание вкладки"):
@@ -500,108 +281,6 @@ class BrowserAdapterBase(
             self._active_frame = None
             return await self._status_unlocked()
 
-    async def wait_for(
-        self,
-        *,
-        selector: str | None,
-        text: str | None,
-        timeout_ms: int | None,
-        fallback_locator: LocatorSpec | None = None,
-    ) -> dict[str, Any]:
-        """Ожидает видимый элемент или текст с резервным локатором.
-
-        Returns:
-            Состояние браузера после появления элемента или текста.
-
-        Raises:
-            BrowserBlockedError: страница показала проверку или блокировку.
-            BrowserNotFoundError: элемента или текста нет на странице.
-            BrowserTimeoutError: элемент есть, но не стал видимым за отведённое время.
-        """
-        async with self._lock, translate_errors("ожидание элемента"):
-            if (selector is None) == (text is None):
-                raise BrowserMcpError("Укажите ровно одно из полей: selector или text.")
-            page = await self._require_page()
-            timeout = timeout_ms or self.settings.action_timeout_ms
-            try:
-                await self._await_target(
-                    page,
-                    selector=selector,
-                    text=text,
-                    timeout=timeout,
-                    fallback_locator=fallback_locator,
-                )
-            except Exception as exc:
-                raise await self._wait_failure(
-                    page,
-                    selector=selector,
-                    text=text,
-                    timeout=timeout,
-                ) from exc
-            return await self._status_unlocked()
-
-    async def _await_target(
-        self,
-        page: TabHandle,
-        *,
-        selector: str | None,
-        text: str | None,
-        timeout: int,
-        fallback_locator: LocatorSpec | None,
-    ) -> None:
-        context = await self._locator_context()
-        if selector is None:
-            primary = context.get_by_text(text or "", exact=False).first
-            if fallback_locator is None:
-                await primary.wait_for(state="visible", timeout=timeout)
-                return
-            primary_timeout = max(1, timeout // 2)
-            try:
-                await primary.wait_for(state="visible", timeout=primary_timeout)
-                return
-            except Exception:
-                resolution = await self._resolver.resolve(
-                    context,
-                    fallback_locator,
-                    max(1, timeout - primary_timeout),
-                )
-                if resolution.locator is None and resolution.point is None:
-                    raise BrowserNotFoundError(
-                        "Не удалось определить элемент для ожидания."
-                    ) from None
-                return
-        resolution = await self._resolve_action(
-            context,
-            selector,
-            fallback_locator,
-            timeout,
-        )
-        if resolution.locator is None and resolution.point is None:
-            raise BrowserNotFoundError("Не удалось определить элемент для ожидания.")
-
-    async def _wait_failure(
-        self,
-        page: TabHandle,
-        *,
-        selector: str | None,
-        text: str | None,
-        timeout: int,
-    ) -> BrowserMcpError:
-        target = f"селектор {selector}" if selector is not None else f"текст {text!r}"
-        state = await self._page_state(page)
-        if state.kind in ("challenge", "blocked"):
-            return BrowserBlockedError(
-                f"Вместо страницы показана проверка или блокировка: {state.summary} "
-                f"Не дождались элемента ({target})."
-            )
-        if not await self._target_present(page, selector=selector, text=text):
-            return BrowserNotFoundError(
-                f"Элемент не найден на странице ({target}): {state.summary}"
-            )
-        return BrowserTimeoutError(
-            f"Элемент есть в разметке, но не стал видимым за {timeout} мс ({target})."
-        )
-
     async def save_profile(self, name: str) -> Path:
         """Сохраняет профиль. Args: name: имя. Returns: путь к архиву."""
         async with self._lock, translate_errors("сохранение профиля"):
@@ -623,27 +302,6 @@ class BrowserAdapterBase(
             await self._driver.import_profile(profile)
             await self._require_page()
             return await self._status_unlocked()
-
-    async def _resolve_action(
-        self,
-        context: LocatorContext,
-        selector: str,
-        fallback_locator: LocatorSpec | None,
-        timeout_ms: int,
-    ) -> LocatorResolution:
-        primary = LocatorSpec(selector=selector)
-        if fallback_locator is None:
-            return await self._resolver.resolve(context, primary, timeout_ms)
-        primary_timeout = max(1, timeout_ms // 2)
-        try:
-            return await self._resolver.resolve(context, primary, primary_timeout)
-        except BrowserMcpError:
-            fallback = await self._resolver.resolve(
-                context,
-                fallback_locator,
-                max(1, timeout_ms - primary_timeout),
-            )
-            return replace(fallback, healed=True)
 
     async def _launch_connection(
         self,

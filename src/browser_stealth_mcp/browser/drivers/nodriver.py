@@ -13,16 +13,10 @@ from __future__ import annotations
 import base64
 import inspect
 import json
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
-from urllib.parse import urlsplit
 
-from browser_stealth import (
-    async_click,
-    async_scroll_to,
-    async_type_text,
-    launch_nodriver,
-)
+from browser_stealth import launch_nodriver
 from browser_stealth.inspect import find, snapshot
 from browser_stealth.inspect import screenshot as capture_screenshot
 from chutils import setup_logger
@@ -33,14 +27,15 @@ from browser_stealth_mcp.browser.adapter import WaitUntil
 from browser_stealth_mcp.browser.base import BrowserAdapterBase
 from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.browser.driver import (
-    Button,
     DriverState,
     FrameHandle,
     FrameInfo,
     LocatorContext,
     TabHandle,
 )
+from browser_stealth_mcp.browser.drivers.nodriver_cookies import NodriverCookiesMixin
 from browser_stealth_mcp.browser.drivers.nodriver_dialogs import NodriverDialogsMixin
+from browser_stealth_mcp.browser.drivers.nodriver_input import NodriverInputMixin
 from browser_stealth_mcp.browser.drivers.nodriver_locators import (
     _dispatch_key,
     _NodriverContext,
@@ -68,37 +63,6 @@ _DOWNLOAD_UNSUPPORTED = (
     "Скачивание файлов по действию в браузере не поддерживается бэкендом nodriver."
 )
 _INIT_SCRIPT_UNSUPPORTED = "Скрипты для новых документов не поддерживаются бэкендом nodriver."
-
-
-def _same_site_value(value: Any) -> Any:
-    """Приводит SameSite к имени значения enum, если драйвер вернул enum."""
-    return getattr(value, "value", value)
-
-
-def _cookie_item(cookie: Any) -> dict[str, Any]:
-    """Переводит cookie CDP в общий вид."""
-    return {
-        "name": cookie.name,
-        "value": cookie.value,
-        "domain": cookie.domain,
-        "path": cookie.path,
-        "expires": cookie.expires,
-        "http_only": cookie.http_only,
-        "secure": cookie.secure,
-        "same_site": _same_site_value(cookie.same_site),
-    }
-
-
-def _cookie_matches_url(cookie: Mapping[str, Any], url: str) -> bool:
-    """Проверяет, подходит ли cookie под адрес по домену и пути."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").casefold()
-    domain = str(cookie.get("domain") or "").lstrip(".").casefold()
-    if not host or not domain:
-        return False
-    if host != domain and not host.endswith(f".{domain}"):
-        return False
-    return (parts.path or "/").startswith(str(cookie.get("path") or "/"))
 
 
 async def _stop_browser(browser: Any) -> None:
@@ -142,7 +106,12 @@ class _ScreenshotSource:
         return base64.b64decode(data)
 
 
-class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
+class NodriverDriver(
+    NodriverProfileMixin,
+    NodriverDialogsMixin,
+    NodriverCookiesMixin,
+    NodriverInputMixin,
+):
     """Драйвер вкладок nodriver под протокол `BrowserDriver`."""
 
     def __init__(
@@ -502,65 +471,6 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             return await tab.evaluate(script)
         return await tab.evaluate(f"({script})({json.dumps(arg, ensure_ascii=False)})")
 
-    async def cookies(
-        self,
-        page: TabHandle,
-        *,
-        urls: Sequence[str] | None = None,
-    ) -> list[Mapping[str, Any]]:
-        """Возвращает cookies браузера.
-
-        Args:
-            page: вкладка браузера.
-            urls: адреса для фильтра по домену и пути.
-
-        Returns:
-            Cookies в общем виде.
-        """
-        self.ensure_ready()
-        raw = await self._browser.cookies.get_all()
-        items: list[Mapping[str, Any]] = [_cookie_item(cookie) for cookie in raw]
-        if not urls:
-            return items
-        return [item for item in items if any(_cookie_matches_url(item, url) for url in urls)]
-
-    async def set_cookies(
-        self,
-        page: TabHandle,
-        cookies: Sequence[Mapping[str, Any]],
-    ) -> int:
-        """Записывает cookies через CDP.
-
-        Args:
-            page: вкладка браузера.
-            cookies: cookie с полями name, value, domain или url, path, expires,
-                http_only, secure, same_site.
-
-        Returns:
-            Количество записанных cookies.
-        """
-        self.ensure_ready()
-        params = [
-            cdp.network.CookieParam(
-                name=cookie["name"],
-                value=cookie["value"],
-                url=cookie.get("url"),
-                domain=cookie.get("domain"),
-                path=cookie.get("path") or "/",
-                expires=cookie.get("expires"),
-                http_only=bool(cookie.get("http_only")),
-                secure=bool(cookie.get("secure")),
-                same_site=(
-                    cdp.network.CookieSameSite(cookie["same_site"])
-                    if cookie.get("same_site")
-                    else None
-                ),
-            )
-            for cookie in cookies
-        ]
-        await self._browser.cookies.set_all(params)
-        return len(params)
-
     async def add_init_script(self, page: TabHandle, script: str) -> None:
         """Сообщает, что nodriver не умеет регистрировать скрипты новых документов.
 
@@ -612,145 +522,6 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             as_base64=True,
         )
         return base64.b64decode(data)
-
-    async def humanized_click(
-        self,
-        page: TabHandle,
-        *,
-        selector: str | None,
-        x: int | None,
-        y: int | None,
-        button: Button,
-    ) -> None:
-        """Кликает с траекторией движения указателя.
-
-        Args:
-            page: вкладка браузера.
-            selector: CSS-селектор цели.
-            x: координата X клика.
-            y: координата Y клика.
-            button: кнопка мыши.
-        """
-        await async_click(cast(Tab, page), selector=selector, x=x, y=y, button=button)
-
-    async def humanized_type(
-        self,
-        page: TabHandle,
-        selector: str,
-        text: str,
-        *,
-        error_rate: float,
-        speed_wpm: int,
-        paste_threshold: int,
-    ) -> None:
-        """Вводит текст с человеческой скоростью и опечатками.
-
-        Args:
-            page: вкладка браузера.
-            selector: CSS-селектор поля.
-            text: вводимый текст.
-            error_rate: доля опечаток.
-            speed_wpm: скорость ввода в словах в минуту.
-            paste_threshold: длина текста для перехода на вставку.
-        """
-        await async_type_text(
-            cast(Tab, page),
-            selector,
-            text,
-            error_rate=error_rate,
-            speed_wpm=float(speed_wpm),
-            paste_threshold=paste_threshold,
-        )
-
-    async def humanized_scroll(self, page: TabHandle, x: int, y: int) -> None:
-        """Прокручивает страницу плавными шагами.
-
-        Args:
-            page: вкладка браузера.
-            x: горизонтальное смещение.
-            y: вертикальное смещение.
-        """
-        await async_scroll_to(cast(Tab, page), x, y)
-
-    async def mouse_move(self, page: TabHandle, x: float, y: float, *, steps: int = 1) -> None:
-        """Перемещает указатель в координаты.
-
-        Args:
-            page: вкладка браузера.
-            x: координата X.
-            y: координата Y.
-            steps: число промежуточных шагов.
-        """
-        self._mouse_positions[id(page)] = (x, y)
-        await cast(Tab, page).mouse_move(x, y, steps=steps)
-
-    async def mouse_down(self, page: TabHandle) -> None:
-        """Зажимает кнопку мыши в последней известной точке.
-
-        Args:
-            page: вкладка браузера.
-        """
-        x, y = self._mouse_positions.get(id(page), (0.0, 0.0))
-        await cast(Tab, page).send(
-            cdp.input_.dispatch_mouse_event(
-                type_="mousePressed",
-                x=x,
-                y=y,
-                button=cdp.input_.MouseButton("left"),
-                buttons=1,
-                click_count=1,
-            )
-        )
-
-    async def mouse_up(self, page: TabHandle) -> None:
-        """Отпускает кнопку мыши в последней известной точке.
-
-        Args:
-            page: вкладка браузера.
-        """
-        x, y = self._mouse_positions.get(id(page), (0.0, 0.0))
-        await cast(Tab, page).send(
-            cdp.input_.dispatch_mouse_event(
-                type_="mouseReleased",
-                x=x,
-                y=y,
-                button=cdp.input_.MouseButton("left"),
-                buttons=0,
-                click_count=1,
-            )
-        )
-
-    async def mouse_click(
-        self, page: TabHandle, x: float, y: float, *, button: Button = "left"
-    ) -> None:
-        """Кликает по координатам.
-
-        Args:
-            page: вкладка браузера.
-            x: координата X.
-            y: координата Y.
-            button: кнопка мыши.
-        """
-        self._mouse_positions[id(page)] = (x, y)
-        await cast(Tab, page).mouse_click(x, y, button=button)
-
-    async def keyboard_press(self, page: TabHandle, key: str) -> None:
-        """Нажимает клавишу на странице.
-
-        Args:
-            page: вкладка браузера.
-            key: имя клавиши.
-        """
-        await _dispatch_key(cast(Tab, page), key)
-
-    async def keyboard_insert_text(self, page: TabHandle, text: str) -> None:
-        """Вставляет текст без эмуляции нажатий.
-
-        Args:
-            page: вкладка браузера.
-            text: вставляемый текст.
-        """
-        await cast(Tab, page).send(cdp.input_.insert_text(text=text))
 
     async def expect_download(
         self, page: TabHandle, action: Callable[[], Awaitable[None]], timeout_ms: int

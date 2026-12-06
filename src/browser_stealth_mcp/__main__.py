@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections.abc import Sequence
-from logging import Logger
 
 from browser_stealth.fingerprint import install_fingerprint_chromium
 from chutils import setup_logger
+from chutils.typing import LoggerProtocol
 
 from .config.settings import load_settings
 from .mcp.server import create_server
@@ -32,7 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _install_fingerprint_chromium(logger: Logger, target_dir: str | None) -> None:
+def _install_fingerprint_chromium(logger: LoggerProtocol, target_dir: str | None) -> None:
     """Скачивает сборку fingerprint-chromium и сообщает путь к бинарнику.
 
     Args:

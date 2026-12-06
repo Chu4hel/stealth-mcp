@@ -10,9 +10,6 @@ from typing import Any, cast
 from browser_stealth import (
     BrowserProfile,
     ProfileManager,
-    async_click,
-    async_scroll_to,
-    async_type_text,
 )
 from browser_stealth.inspect import find, snapshot
 from chutils import setup_logger
@@ -30,7 +27,6 @@ from playwright.async_api import (
 from browser_stealth_mcp.browser.adapter import WaitUntil
 from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.browser.driver import (
-    Button,
     DialogChoice,
     DriverDownload,
     DriverState,
@@ -42,6 +38,7 @@ from browser_stealth_mcp.browser.driver import (
 )
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.browser.playwright_connection import PlaywrightConnection
+from browser_stealth_mcp.browser.playwright_input import PlaywrightInputMixin
 from browser_stealth_mcp.browser.playwright_screenshot import PlaywrightScreenshotMixin
 from browser_stealth_mcp.browser.playwright_support import PlaywrightDownload, region_from_box
 from browser_stealth_mcp.config.policy import URLPolicy
@@ -72,7 +69,7 @@ def _playwright_cookie(cookie: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
-class PlaywrightDriver(PlaywrightScreenshotMixin):
+class PlaywrightDriver(PlaywrightInputMixin, PlaywrightScreenshotMixin):
     """Примитивы Playwright над одним постоянным контекстом Chromium."""
 
     def __init__(
@@ -408,131 +405,6 @@ class PlaywrightDriver(PlaywrightScreenshotMixin):
             script: исходный текст JavaScript.
         """
         await cast(Page, page).add_init_script(script)
-
-    async def humanized_click(
-        self,
-        page: TabHandle,
-        *,
-        selector: str | None,
-        x: int | None,
-        y: int | None,
-        button: Button,
-    ) -> None:
-        """Кликает с траекторией движения указателя.
-
-        Args:
-            page: вкладка браузера.
-            selector: CSS-селектор цели.
-            x: координата X клика.
-            y: координата Y клика.
-            button: кнопка мыши.
-        """
-        await async_click(cast(Page, page), selector=selector, x=x, y=y, button=button)
-
-    async def humanized_type(
-        self,
-        page: TabHandle,
-        selector: str,
-        text: str,
-        *,
-        error_rate: float,
-        speed_wpm: int,
-        paste_threshold: int,
-    ) -> None:
-        """Вводит текст с человеческой скоростью и опечатками.
-
-        Args:
-            page: вкладка браузера.
-            selector: CSS-селектор поля.
-            text: вводимый текст.
-            error_rate: доля опечаток.
-            speed_wpm: скорость ввода в словах в минуту.
-            paste_threshold: длина текста для перехода на вставку.
-        """
-        await async_type_text(
-            cast(Page, page),
-            selector,
-            text,
-            error_rate=error_rate,
-            speed_wpm=speed_wpm,
-            paste_threshold=paste_threshold,
-        )
-
-    async def humanized_scroll(self, page: TabHandle, x: int, y: int) -> None:
-        """Прокручивает страницу плавными шагами.
-
-        Args:
-            page: вкладка браузера.
-            x: горизонтальное смещение.
-            y: вертикальное смещение.
-        """
-        await async_scroll_to(cast(Page, page), x, y)
-
-    async def mouse_move(self, page: TabHandle, x: float, y: float, *, steps: int = 1) -> None:
-        """Перемещает указатель в координаты.
-
-        Args:
-            page: вкладка браузера.
-            x: координата X.
-            y: координата Y.
-            steps: число промежуточных шагов.
-        """
-        mouse = cast(Page, page).mouse
-        if steps == 1:
-            await mouse.move(x, y)
-        else:
-            await mouse.move(x, y, steps=steps)
-
-    async def mouse_down(self, page: TabHandle) -> None:
-        """Зажимает кнопку мыши.
-
-        Args:
-            page: вкладка браузера.
-        """
-        await cast(Page, page).mouse.down()
-
-    async def mouse_up(self, page: TabHandle) -> None:
-        """Отпускает кнопку мыши.
-
-        Args:
-            page: вкладка браузера.
-        """
-        await cast(Page, page).mouse.up()
-
-    async def mouse_click(
-        self, page: TabHandle, x: float, y: float, *, button: Button = "left"
-    ) -> None:
-        """Кликает по координатам.
-
-        Args:
-            page: вкладка браузера.
-            x: координата X.
-            y: координата Y.
-            button: кнопка мыши.
-        """
-        mouse = cast(Page, page).mouse
-        if button == "left":
-            await mouse.click(x, y)
-        else:
-            await mouse.click(x, y, button=button)
-
-    async def keyboard_press(self, page: TabHandle, key: str) -> None:
-        """Нажимает клавишу на странице.
-
-        Args:
-            page: вкладка браузера.
-            key: имя клавиши.
-        """
-        await cast(Page, page).keyboard.press(key)
-
-    async def keyboard_insert_text(self, page: TabHandle, text: str) -> None:
-        """Вставляет текст без эмуляции нажатий.
-
-        Args:
-            page: вкладка браузера.
-            text: вставляемый текст.
-        """
-        await cast(Page, page).keyboard.insert_text(text)
 
     def attach_dialogs(self, page: TabHandle, choice: DialogChoice) -> None:
         """Включает обработку JavaScript-диалогов на вкладке и новых страницах.

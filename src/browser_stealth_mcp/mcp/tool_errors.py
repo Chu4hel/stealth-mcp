@@ -8,7 +8,14 @@ from browser_stealth_mcp.core.errors import BrowserMcpError
 
 
 def tool_error(error: BrowserMcpError) -> ToolError:
-    """Собирает ошибку инструмента с машинным кодом сбоя в начале текста."""
+    """Собирает ошибку инструмента с машинным кодом сбоя в начале текста.
+
+    Args:
+        error: Ошибка предметной области с кодом сбоя.
+
+    Returns:
+        Ошибка MCP-инструмента, которую клиент получает без трейсбека.
+    """
     return ToolError(f"{error.code}: {error}")
 
 

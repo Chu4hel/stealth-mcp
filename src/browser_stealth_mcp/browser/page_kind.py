@@ -11,7 +11,7 @@ PageKind = Literal["ok", "challenge", "blocked", "empty"]
 
 EMPTY_TEXT_LIMIT: Final = 12
 
-# Маркеры ищутся без учёта регистра в заголовке, адресе и тексте страницы.
+"""Маркеры ищутся без учёта регистра в заголовке, адресе и тексте страницы."""
 _TEXT_MARKERS: Final[tuple[tuple[PageKind, str, re.Pattern[str]], ...]] = (
     (
         "blocked",
@@ -37,7 +37,7 @@ _TEXT_MARKERS: Final[tuple[tuple[PageKind, str, re.Pattern[str]], ...]] = (
     ("challenge", "challenge в адресе", re.compile(r"showcaptcha|/captcha|cdn-cgi/challenge")),
 )
 
-# Селекторы разметки: имя признака и правило, к какому виду он относится.
+"""Селекторы разметки: имя признака и правило, к какому виду он относится."""
 MARKUP_SELECTORS: Final[dict[str, str]] = {
     "форма firewall": 'form[class*="firewall"], [class*="firewall"]',
     "виджет капчи": (
@@ -91,7 +91,11 @@ class PageState:
         return " ".join(parts)
 
     def as_dict(self) -> dict[str, Any]:
-        """Представление для ответа MCP."""
+        """Представление для ответа MCP.
+
+        Returns:
+            Словарь с видом страницы, адресом, заголовком, признаками и пояснением.
+        """
         return {
             "page_kind": self.kind,
             "url": self.url,
@@ -139,7 +143,11 @@ def classify_page(
 
 
 def markup_probe_script() -> str:
-    """Скрипт, возвращающий имена найденных в разметке признаков."""
+    """Скрипт, возвращающий имена найденных в разметке признаков.
+
+    Returns:
+        JavaScript-выражение для ``evaluate``: массив имён совпавших селекторов.
+    """
     selectors = json.dumps(MARKUP_SELECTORS, ensure_ascii=False)
     return (
         f"() => {{ const markers = {selectors};"

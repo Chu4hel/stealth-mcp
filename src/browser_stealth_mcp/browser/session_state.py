@@ -62,7 +62,15 @@ _STORAGE_WRITE_SCRIPT: Final = """
 
 
 def normalise_cookie(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Приводит cookie любого движка к общему виду."""
+    """Приводит cookie любого движка к общему виду.
+
+    Args:
+        raw: Cookie Playwright (camelCase) или CDP (snake_case).
+
+    Returns:
+        Cookie с полями name, value, domain, path, expires, http_only, secure,
+        same_site.
+    """
     return {
         "name": str(raw.get("name") or ""),
         "value": str(raw.get("value") or ""),

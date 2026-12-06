@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from browser_stealth_mcp.browser.base import BrowserAdapterBase
 from browser_stealth_mcp.browser.drivers import nodriver as nodriver_module
+from browser_stealth_mcp.browser.drivers import nodriver_cookies as cookies_module
 from browser_stealth_mcp.browser.drivers.nodriver import (
     NodriverAdapter,
     NodriverDriver,
@@ -458,10 +459,10 @@ def test_nodriver_adapter_builds_driver(settings: Settings) -> None:
 def test_cookie_matches_url_by_domain_and_path() -> None:
     cookie = {"domain": ".avito.ru", "path": "/cheboksary"}
 
-    assert nodriver_module._cookie_matches_url(cookie, "https://www.avito.ru/cheboksary/telefony")
-    assert not nodriver_module._cookie_matches_url(cookie, "https://www.avito.ru/moskva")
-    assert not nodriver_module._cookie_matches_url(cookie, "https://example.com/")
-    assert not nodriver_module._cookie_matches_url({"domain": ""}, "https://avito.ru/")
+    assert cookies_module._cookie_matches_url(cookie, "https://www.avito.ru/cheboksary/telefony")
+    assert not cookies_module._cookie_matches_url(cookie, "https://www.avito.ru/moskva")
+    assert not cookies_module._cookie_matches_url(cookie, "https://example.com/")
+    assert not cookies_module._cookie_matches_url({"domain": ""}, "https://avito.ru/")
 
 
 @pytest.mark.asyncio

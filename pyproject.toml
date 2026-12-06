@@ -65,3 +65,6 @@ strict = true
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[tool.chutils.ai-lint]
+ignore = [".mlai", ".workbuddy-ai", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", ".captured-avito-429.html"]

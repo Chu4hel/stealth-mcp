@@ -5,9 +5,86 @@
 Это нужно не только этому MCP: в те же места упрётся любая автоматизация на
 `browser-stealth` — canvas-интерфейсы, attach к живому браузеру, стабильные снимки.
 
-Сверялось с установленной `browser-stealth 0.5.0` (`pyproject.toml:7` — `>=0.5.0`).
+Сверялось с установленной `browser-stealth 0.6.0` (`pyproject.toml:7` — `>=0.6.0`).
 Формат записи: что выяснилось → как обошлись в MCP → что предложить библиотеке.
 Новые записи добавляются сверху, по датам.
+
+## 2026-12-06. Переход на 0.6.0: диалоги и аддитивный API
+
+- Публичный API, который использует MCP (`launch_nodriver`, `async_click`, `async_type_text`,
+  `async_scroll_to`, `apply_antidetect_playwright`, `get_browser_launch_args`,
+  `sanitize_browser_args`, `resolve_profile_dir`, `discover_active_cdp_endpoint`,
+  `ensure_local_no_proxy`, `ProxyConfig`, `parse_proxy`, `get_playwright_proxy`,
+  `BrowserProfile`, `ProfileManager`, `AntidetectConfig`, `inspect.find/snapshot/screenshot`,
+  `VirtualCursor`), в 0.6.0 не менялся — диф сигнатур пустой, все 376 тестов и mypy проходят.
+- Единственное ломающее поведение: `launch_nodriver` получил `auto_accept_dialogs=True`
+  по умолчанию (`launchers/nodriver.py:102`) и вешает `enable_auto_dialog_handler` на
+  стартовую вкладку и на каждую новую (`launchers/_nodriver_tabs.py:222`). Обработчик
+  всегда принимает диалог (`humanize/page/dialogs.py:201`), а MCP держит собственную
+  политику: `handle_dialog` в `playwright_capabilities.py:317` вызывает
+  `attach_dialogs`, и `NodriverDialogsMixin` решает по `DialogChoice`. Два обработчика на
+  одно событие `JavascriptDialogOpening`: библиотечный срабатывает раньше, решение агента
+  (`dismiss`, `prompt_text`) теряется, а второй вызов `handle_java_script_dialog` падает
+  на уже закрытом диалоге.
+  MCP: `launch_nodriver(..., auto_accept_dialogs=False)` в `drivers/nodriver.py:134`,
+  тест `test_driver_lifecycle_and_navigation` это фиксирует.
+- Что забрано из 0.6.0:
+  - `align_proxy_with_antidetect` (+ `resolve_proxy_geo_online` по требованию) —
+    `browser/proxy_config.py:antidetect_config`. Явные `timezone_id`/`locale` из настроек
+    имеют приоритет: библиотека заполняет только пустые поля. Онлайн-гео включается
+    отдельно (`proxy_geo_online`), потому что это сетевой запрос на старте.
+  - `discover_fingerprint_chromium_executable` / `build_fingerprint_chromium_args` /
+    `install_fingerprint_chromium` — `browser/fingerprint_chromium.py`, флаг
+    `--install-fingerprint-chromium` в CLI, настройки `fingerprint_chromium` и
+    `fingerprint_chromium_path`. Обычный `browser_executable` как fingerprint-сборка
+    намеренно не принимается: он не подменяет отпечаток на уровне движка.
+  - `enable_auto_dialog_handler` не используется: решение по диалогу в библиотеке
+    фиксировано при установке, а установка идемпотентна, поэтому политику агента
+    (`accept`/`dismiss` + `prompt_text`) через него не переключить. Вместо этого у MCP
+    уже есть `_dialog_action` на каждую вкладку, и его значение по умолчанию вынесено
+    в настройку `dialog_default_action` (`dismiss`), чтобы диалог не блокировал страницу.
+  - Переопределение User-Agent через CDP теперь передаёт `userAgentMetadata`, поэтому
+    `Sec-Ch-Ua*` согласованы с `navigator.userAgentData`. Для нас это исправление:
+    `playwright_connection.py` задаёт `user_agent` в launch-опциях.
+- Живая проверка на 0.6.0 вскрыла два блокера nodriver-бэкенда (не связаны с 0.6.0):
+  - `nodriver.Tab` определяет `__eq__` без `__hash__`, поэтому `page in self._page_ids`
+    в `playwright_tabs.py:130` падал с `unhashable type: 'Tab'` — бэкенд не запускался
+    вовсе. Ключ заменён на `id(page)`, объект живёт в `_pages`.
+  - `Browser.stop()` в nodriver 0.50.99 синхронный и лишь планирует закрытие, поэтому
+    `await self._browser.stop()` падал с `'NoneType' object can't be awaited`.
+    `drivers/nodriver.py:_stop_browser` предпочитает `aclose()` и терпит обе версии API.
+
+## 2026-12-01. Действие с проверкой результата
+
+- Нет примитива «сделал действие → узнал, изменилось ли что-то». Библиотека умеет ждать
+  только заранее известное состояние: `humanize/page/ready.py:114` — `wait_for_page_ready`
+  (readyState, селекторы, Turnstile), `testing/recorder.py:134` — `poll` и `:391` —
+  `wait_for_finish` (лог HUD-рекордера, а не состояние страницы), `captcha.py:314` —
+  `wait_for_manual_captcha_resolution` (ждать человека). Ответа «приняли/отклонили» нет.
+  Обход в MCP: `browser/playwright_assertions.py:43` — `assert_expectation`, но он требует
+  известного ожидания (`visible`/`hidden`/`url`/`title`/`count`/`text`/`value`/`attribute`).
+  Когда ожидаемого значения не знаешь, различить сработавшее и несработавшее нажатие нечем.
+- Инцидент (капча «I'm Not a Robot», уровень 4, кнопка `#captcha-verify-button`): при отказе
+  на 250–300 мс на кнопку вешается класс `verify-button-wrong`, после чего всё возвращается
+  в точности к прежнему виду. `MutationObserver` за это время видит ровно две записи
+  (`class` added, `class` removed); сетка плиток не меняется вообще (0–1 пиксель разницы),
+  изменения — только в прямоугольнике кнопки (765,640–848,680 на странице 1249×1277).
+  Отсюда два требования: слежение быстрее длительности реакции и охват всего экрана,
+  а не одной области.
+  Обход в MCP: покадровая съёмка вокруг действия (кадр каждые 40 мс, диф полного экрана
+  и текста уровня) и разбор DOM-мутаций. Важная деталь — снимать надо с `freeze=False`:
+  `browser/screenshot.py` по умолчанию замораживает `requestAnimationFrame` и CSS-анимации,
+  и короткоживущий отклик в такой кадр не попадёт.
+- Библиотеке:
+  - `expect.change(tab, action, *, timeout=2.0, sample_interval=0.04)` — снимок отпечатка
+    (URL, title, digest DOM-поддерева, видимый текст, хэш области экрана) до действия, затем
+    быстрое слежение до первого изменения; возвращает
+    `{changed, what: [...], transient: bool, duration_ms}`. `transient=True` — изменение
+    откатилось, как класс `verify-button-wrong`.
+  - `expect.marker(tab, selector=None, class_name=None, text=None, timeout=...)` — дождаться
+    маркера «успех/ошибка» и вернуть его как факт, а не как исключение.
+  - Мутационный обход (`MutationObserver`) в API библиотеки отсутствует; для коротких
+    откликов он надёжнее поллинга и должен быть частью того же примитива.
 
 ## 2026-12-01. Снимки: элемент и стабильный кадр
 

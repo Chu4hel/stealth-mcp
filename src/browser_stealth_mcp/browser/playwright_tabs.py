@@ -117,7 +117,7 @@ class BrowserTabsMixin:
     settings: Settings
     _driver: BrowserDriver
     _pages: dict[str, TabHandle]
-    _page_ids: dict[object, str]
+    _page_ids: dict[int, str]
     _owned_tabs: set[str]
     _foreign_tabs: set[str]
     _cursors: dict[str, VirtualCursor]
@@ -127,14 +127,17 @@ class BrowserTabsMixin:
     def _register_page(self, page: TabHandle, *, owned: bool | None = None) -> None:
         if owned is None:
             owned = True
-        if page in self._page_ids:
-            tab_id = self._page_ids[page]
+        # Вкладки nodriver нехешируемы (Tab определяет __eq__ без __hash__),
+        # поэтому ключом служит id объекта, сам объект живёт в `_pages`.
+        page_key = id(page)
+        if page_key in self._page_ids:
+            tab_id = self._page_ids[page_key]
             if owned and tab_id in self._foreign_tabs:
                 self._foreign_tabs.discard(tab_id)
                 self._owned_tabs.add(tab_id)
         else:
             tab_id = uuid.uuid4().hex[:12]
-            self._page_ids[page] = tab_id
+            self._page_ids[page_key] = tab_id
             self._pages[tab_id] = page
             if owned:
                 self._owned_tabs.add(tab_id)
@@ -146,7 +149,7 @@ class BrowserTabsMixin:
         self._driver.attach_dialogs(page, cast(DialogChoice, self))
 
     def _forget_page(self, page: TabHandle) -> None:
-        tab_id = self._page_ids.pop(page, None)
+        tab_id = self._page_ids.pop(id(page), None)
         if tab_id is None:
             return
         self._pages.pop(tab_id, None)
@@ -168,7 +171,7 @@ class BrowserTabsMixin:
     async def _cursor_for(self, page: TabHandle) -> VirtualCursor | None:
         if not self._cursor_enabled():
             return None
-        tab_id = self._page_ids.get(page)
+        tab_id = self._page_ids.get(id(page))
         if tab_id is None:
             return None
         cursor = self._cursors.get(tab_id)

@@ -72,6 +72,39 @@ def test_stdio_mode_uses_default_env_file_and_runs_server(cli: SimpleNamespace) 
     cli.logger.info.assert_not_called()
 
 
+def test_install_flag_downloads_build_without_starting_server(
+    cli: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installer = Mock(return_value="C:/build/chrome.exe")
+    monkeypatch.setattr(cli_module, "install_fingerprint_chromium", installer)
+
+    cli_module.main(["--install-fingerprint-chromium", "--fingerprint-chromium-dir", "C:/build"])
+
+    installer.assert_called_once_with("C:/build")
+    cli.create_server.assert_not_called()
+    cli.server.run.assert_not_called()
+    assert cli.logger.info.call_args_list[0] == call(
+        "fingerprint-chromium установлен: %s", "C:/build/chrome.exe"
+    )
+
+
+def test_install_flag_reports_failure_with_exit_code(
+    cli: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cli_module,
+        "install_fingerprint_chromium",
+        Mock(side_effect=RuntimeError("нет сети")),
+    )
+
+    with pytest.raises(SystemExit) as error:
+        cli_module.main(["--install-fingerprint-chromium"])
+
+    assert error.value.code == 1
+    cli.logger.error.assert_called_once()
+    cli.create_server.assert_not_called()
+
+
 def test_module_entry_guard_runs_main_without_a_real_server(
     cli: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,

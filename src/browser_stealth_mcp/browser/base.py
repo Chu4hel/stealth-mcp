@@ -64,7 +64,7 @@ class BrowserAdapterBase(
         )
         self._lock = asyncio.Lock()
         self._pages: dict[str, TabHandle] = {}
-        self._page_ids: dict[object, str] = {}
+        self._page_ids: dict[int, str] = {}
         self._owned_tabs: set[str] = set()
         self._foreign_tabs: set[str] = set()
         self._cursors: dict[str, VirtualCursor] = {}

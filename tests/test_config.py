@@ -21,6 +21,31 @@ def test_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert settings.effective_task_queue_db_path == tmp_path / "tasks.sqlite3"
     assert settings.connection_mode == "launch"
     assert settings.expose_cdp is True
+    assert settings.dialog_default_action == "dismiss"
+    assert settings.proxy_geo_align is False
+    assert settings.proxy_geo_online is False
+    assert settings.fingerprint_chromium is False
+
+
+def test_dialog_default_action_rejects_unknown_value() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, dialog_default_action="ignore")
+
+
+def test_missing_fingerprint_chromium_path_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="fingerprint-chromium"):
+        Settings(_env_file=None, fingerprint_chromium_path=tmp_path / "missing")
+
+
+def test_fingerprint_chromium_path_accepts_existing_directory(tmp_path: Path) -> None:
+    settings = Settings(
+        _env_file=None,
+        fingerprint_chromium=True,
+        fingerprint_chromium_path=tmp_path,
+    )
+
+    assert settings.fingerprint_chromium is True
+    assert settings.fingerprint_chromium_path == tmp_path
 
 
 def test_sequences_are_parsed_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

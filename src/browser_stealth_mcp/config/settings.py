@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     browser_backend: Literal["playwright", "nodriver"] = "playwright"
     browser_channel: Literal["chromium", "chrome", "msedge"] | None = None
     browser_executable: Path | None = None
+    fingerprint_chromium: bool = False
+    fingerprint_chromium_path: Path | None = None
     connection_mode: Literal["launch", "attach", "auto"] = "launch"
     cdp_endpoint: str | None = None
     cdp_host: str = "127.0.0.1"
@@ -39,6 +41,9 @@ class Settings(BaseSettings):
     profile_search_max_dirs: int = Field(default=2000, ge=1, le=100_000)
     expose_cdp: bool = True
     proxy_server: SecretStr | None = None
+    proxy_geo_align: bool = False
+    proxy_geo_online: bool = False
+    proxy_geo_timeout: float = Field(default=3.0, gt=0.0, le=30.0)
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".browser-stealth-mcp")
     profile_dir: Path | None = None
     profile_password: SecretStr | None = None
@@ -74,6 +79,7 @@ class Settings(BaseSettings):
     block_private_networks: bool = False
     allow_evaluate: bool = False
     accept_downloads: bool = False
+    dialog_default_action: Literal["accept", "dismiss"] = "dismiss"
     max_text_chars: int = Field(default=12_000, ge=100, le=100_000)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
@@ -113,6 +119,14 @@ class Settings(BaseSettings):
             raise ValueError(f"Исполняемый файл браузера не найден: {self.browser_executable}.")
         if self.tesseract_executable is not None and not self.tesseract_executable.is_file():
             raise ValueError(f"Исполняемый файл Tesseract не найден: {self.tesseract_executable}.")
+        if (
+            self.fingerprint_chromium_path is not None
+            and not self.fingerprint_chromium_path.exists()
+        ):
+            raise ValueError(
+                "Путь к fingerprint-chromium не найден: "
+                f"{self.fingerprint_chromium_path}. Укажите файл или каталог сборки."
+            )
         return self
 
     @property

@@ -106,15 +106,15 @@ wheels = [
 
 [[package]]
 name = "browser-stealth"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chutils" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/02/86/b9ba9c937da72acad669a43bf118bf00a59cdb0aa7fa020a95d43b9c1d90/browser_stealth-0.5.0.tar.gz", hash = "sha256:7990774beb59e143bd229edf32bd7a61f5ea361ebf73eb2f7356b3cd5142d844", size = 397729, upload-time = "2026-11-30T18:48:56.644Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/04/639904b3702ffe47f0a5b9fbcb282e16574d71e4dedb4e9870d50431bd7b/browser_stealth-0.6.0.tar.gz", hash = "sha256:0b0fb92eca076fcebd1857f925b3291b2cdca2c7938f4cf7c67db2553c93ccff", size = 412141, upload-time = "2026-12-06T17:02:04.412Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a8/bf/17999a2881c6b0866a37cdeeac536ebcbb5461e1df4d3996443c06b05b1d/browser_stealth-0.5.0-py3-none-any.whl", hash = "sha256:5eb43755c28d69afc3a7fc5068e19b5eb3fb23096d4762240651ff9c9c2c0fc4", size = 553513, upload-time = "2026-11-30T18:48:54.022Z" },
+    { url = "https://files.pythonhosted.org/packages/84/ac/1eef1ecc9b73ece9eadd8346c67cd35bc9932392e6b33ebd8fb9f62a106f/browser_stealth-0.6.0-py3-none-any.whl", hash = "sha256:171789d8c7c41b52421d1fac58737935c19a370acaeef2f6e133d83b06bf809f", size = 572589, upload-time = "2026-12-06T17:02:02.875Z" },
 ]
 
 [[package]]
@@ -144,7 +144,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "browser-stealth", specifier = ">=0.5.0" },
+    { name = "browser-stealth", specifier = ">=0.6.0" },
     { name = "chutils", specifier = ">=4.0.0" },
     { name = "mcp", specifier = ">=1.12.0" },
     { name = "nodriver", specifier = ">=0.50.99" },

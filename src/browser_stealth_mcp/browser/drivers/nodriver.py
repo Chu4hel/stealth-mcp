@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
@@ -45,7 +46,15 @@ from browser_stealth_mcp.browser.drivers.nodriver_locators import (
     _NodriverLocator,
 )
 from browser_stealth_mcp.browser.drivers.nodriver_profile import NodriverProfileMixin
-from browser_stealth_mcp.browser.proxy_config import ProxyConfig, parse_proxy_server
+from browser_stealth_mcp.browser.fingerprint_chromium import (
+    fingerprint_chromium_args,
+    fingerprint_chromium_executable,
+)
+from browser_stealth_mcp.browser.proxy_config import (
+    ProxyConfig,
+    antidetect_config,
+    parse_proxy_server,
+)
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import VisionRegion
@@ -58,6 +67,28 @@ _DOWNLOAD_UNSUPPORTED = (
     "Скачивание файлов по действию в браузере не поддерживается бэкендом nodriver."
 )
 _INIT_SCRIPT_UNSUPPORTED = "Скрипты для новых документов не поддерживаются бэкендом nodriver."
+
+
+async def _stop_browser(browser: Any) -> None:
+    """Закрывает браузер nodriver независимо от версии его API.
+
+    В nodriver 0.50.99 `Browser.stop()` синхронный и лишь планирует закрытие,
+    поэтому предпочтителен `aclose()`. В более старых версиях `stop()` асинхронный.
+
+    Args:
+        browser: экземпляр браузера nodriver.
+    """
+    aclose = getattr(browser, "aclose", None)
+    if callable(aclose):
+        result = aclose()
+        if inspect.isawaitable(result):
+            await result
+        return
+    stop = getattr(browser, "stop", None)
+    if callable(stop):
+        result = stop()
+        if inspect.isawaitable(result):
+            await result
 
 
 class _ScreenshotSource:
@@ -131,12 +162,25 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             if self._settings.proxy_server is not None
             else None
         )
+        executable = self._settings.browser_executable
+        browser_args: list[str] | None = None
+        if self._settings.fingerprint_chromium:
+            executable = fingerprint_chromium_executable(self._settings)
+            browser_args = fingerprint_chromium_args(self._settings)
+        config = None
+        if proxy is not None and self._settings.proxy_geo_align:
+            config = await antidetect_config(self._settings, proxy)
         self._browser = await launch_nodriver(
-            None,
+            config,
             user_data_dir=self._profile_dir,
-            browser_executable_path=self._settings.browser_executable,
+            browser_executable_path=executable,
             proxy=proxy,
             headless=self._settings.headless,
+            browser_args=browser_args,
+            # Политику диалогов задаёт MCP через `attach_dialogs`, поэтому
+            # автообработчик библиотеки (0.6+) отключён: иначе он принимает
+            # диалог раньше и решение агента (`dismiss`/`prompt`) теряется.
+            auto_accept_dialogs=False,
         )
         self._connection_mode = "launch"
         tab = await self._browser.get("about:blank")
@@ -147,7 +191,7 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
     async def close(self) -> None:
         """Останавливает браузер и очищает состояние драйвера."""
         if self._browser is not None:
-            await self._browser.stop()
+            await _stop_browser(self._browser)
         self._browser = None
         self._tab = None
         self._connection_mode = None

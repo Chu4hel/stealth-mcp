@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 
 from browser_stealth_mcp.browser.base import BrowserAdapterBase
 from browser_stealth_mcp.browser.drivers import nodriver as nodriver_module
@@ -108,6 +109,62 @@ def _context(tab: _FakeTab, *, timeout_ms: int = 500) -> _NodriverContext:
     return _NodriverContext(tab, timeout_ms=timeout_ms)  # type: ignore[arg-type]
 
 
+class _UnhashableTab:
+    """Вкладка nodriver: определяет __eq__ без __hash__, как настоящий Tab."""
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __init__(self) -> None:
+        self.handlers: list[tuple[object, object]] = []
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    def add_handler(self, event: object, handler: object) -> None:
+        self.handlers.append((event, handler))
+
+
+def test_register_page_supports_unhashable_tabs(settings: Settings) -> None:
+    adapter = create_adapter(settings.model_copy(update={"browser_backend": "nodriver"}))
+    tab = _UnhashableTab()
+
+    adapter._register_page(tab, owned=True)  # type: ignore[arg-type]
+    first_id = adapter._page_ids[id(tab)]
+    adapter._register_page(tab, owned=True)  # type: ignore[arg-type]
+
+    assert adapter._page_ids[id(tab)] == first_id
+    assert adapter._pages[first_id] is tab
+    assert tab.handlers
+
+
+@pytest.mark.asyncio
+async def test_close_supports_sync_stop(settings: Settings) -> None:
+    driver = _driver(settings)
+    browser = _FakeBrowser()
+    calls: list[int] = []
+    browser.stop = Mock(side_effect=lambda: calls.append(1))  # type: ignore[method-assign]
+    driver._browser = browser
+
+    await driver.close()
+
+    assert calls == [1]
+    assert driver.state().launched is False
+
+
+@pytest.mark.asyncio
+async def test_close_prefers_async_aclose(settings: Settings) -> None:
+    driver = _driver(settings)
+    browser = _FakeBrowser()
+    browser.aclose = AsyncMock()  # type: ignore[attr-defined]
+    browser.stop = Mock()  # type: ignore[method-assign]
+    driver._browser = browser
+
+    await driver.close()
+
+    browser.aclose.assert_awaited_once()
+    browser.stop.assert_not_called()
+
+
 def test_context_builds_css_and_xpath_locators() -> None:
     tab = _FakeTab()
     context = _context(tab)
@@ -201,8 +258,10 @@ async def test_driver_lifecycle_and_navigation(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     browser = _FakeBrowser()
+    launch_kwargs: dict[str, Any] = {}
 
     async def fake_launch(*args: Any, **kwargs: Any) -> _FakeBrowser:
+        launch_kwargs.update(kwargs)
         return browser
 
     monkeypatch.setattr(nodriver_module, "launch_nodriver", fake_launch)
@@ -213,6 +272,7 @@ async def test_driver_lifecycle_and_navigation(
     assert driver.state().launched is False
 
     await driver.launch()
+    assert launch_kwargs["auto_accept_dialogs"] is False
     assert driver.state().launched is True
     assert driver.state().connection_mode == "launch"
 
@@ -229,6 +289,56 @@ async def test_driver_lifecycle_and_navigation(
 
     await driver.close()
     assert driver.state().launched is False
+
+
+@pytest.mark.asyncio
+async def test_launch_passes_fingerprint_chromium_build(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured: dict[str, Any] = {}
+    executable = tmp_path / "chrome.exe"
+    executable.write_text("", encoding="utf-8")
+
+    async def fake_launch(*args: Any, **kwargs: Any) -> _FakeBrowser:
+        captured.update(kwargs)
+        return _FakeBrowser()
+
+    monkeypatch.setattr(nodriver_module, "launch_nodriver", fake_launch)
+    monkeypatch.setattr(nodriver_module, "fingerprint_chromium_executable", lambda _: executable)
+    driver = _driver(
+        settings.model_copy(update={"fingerprint_chromium": True, "timezone_id": "Europe/Berlin"})
+    )
+
+    await driver.launch()
+
+    assert captured["browser_executable_path"] == executable
+    assert "--fingerprint=1337" in captured["browser_args"]
+    assert "--timezone=Europe/Berlin" in captured["browser_args"]
+
+
+@pytest.mark.asyncio
+async def test_launch_builds_antidetect_config_only_with_geo_align(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_launch(*args: Any, **kwargs: Any) -> _FakeBrowser:
+        captured["config"] = args[0]
+        return _FakeBrowser()
+
+    monkeypatch.setattr(nodriver_module, "launch_nodriver", fake_launch)
+    proxy = SecretStr("http://proxy.local:8080")
+    aligned = settings.model_copy(
+        update={"proxy_server": proxy, "proxy_geo_align": True, "locale": "de-DE"}
+    )
+
+    await _driver(aligned).launch()
+    config = captured["config"]
+    assert config is not None
+    assert config.locale == "de-DE"
+
+    await _driver(settings.model_copy(update={"proxy_server": proxy})).launch()
+    assert captured["config"] is None
 
 
 @pytest.mark.asyncio

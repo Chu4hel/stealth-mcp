@@ -76,7 +76,7 @@ class BrowserCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
 
     def _init_capabilities(self, settings: Settings) -> None:
         self._active_frame: Any | None = None
-        self._dialog_action: DialogAction = "dismiss"
+        self._dialog_action: DialogAction = settings.dialog_default_action
         self._dialog_text: str | None = None
         self._path_policy = PathPolicy(settings.file_access_roots, settings.max_file_bytes)
         self._vision = VisionLocator(settings)

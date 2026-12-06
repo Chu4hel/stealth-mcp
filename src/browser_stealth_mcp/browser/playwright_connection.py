@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from browser_stealth import (
-    AntidetectConfig,
     ProxyConfig,
     apply_antidetect_playwright,
     discover_active_cdp_endpoint,
@@ -37,7 +36,15 @@ from browser_stealth_mcp.browser.connection import (
     ConnectionMode,
     discover_cdp_endpoint,
 )
-from browser_stealth_mcp.browser.proxy_config import parse_proxy_server, playwright_proxy
+from browser_stealth_mcp.browser.fingerprint_chromium import (
+    fingerprint_chromium_args,
+    fingerprint_chromium_executable,
+)
+from browser_stealth_mcp.browser.proxy_config import (
+    antidetect_config,
+    parse_proxy_server,
+    playwright_proxy,
+)
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
 
@@ -172,6 +179,10 @@ class PlaywrightConnection:
                 *(["--remote-debugging-address=127.0.0.1"] if self.settings.expose_cdp else []),
             ]
         )
+        executable = self.settings.browser_executable
+        if self.settings.fingerprint_chromium:
+            executable = fingerprint_chromium_executable(self.settings)
+            args = [*args, *fingerprint_chromium_args(self.settings)]
         launch_options: dict[str, Any] = {
             "user_data_dir": str(profile_dir),
             "headless": self.settings.headless,
@@ -189,8 +200,8 @@ class PlaywrightConnection:
         proxy_options = playwright_proxy(proxy)
         if proxy_options is not None:
             launch_options["proxy"] = proxy_options
-        if self.settings.browser_executable is not None:
-            launch_options["executable_path"] = str(self.settings.browser_executable)
+        if executable is not None:
+            launch_options["executable_path"] = str(executable)
         elif self.settings.browser_channel is not None:
             launch_options["channel"] = self.settings.browser_channel
         self._playwright = await async_playwright().start()
@@ -240,13 +251,7 @@ class PlaywrightConnection:
     async def _configure_context_unlocked(self, context: BrowserContext) -> None:
         context.set_default_timeout(self.settings.action_timeout_ms)
         context.set_default_navigation_timeout(self.settings.navigation_timeout_ms)
-        antidetect = AntidetectConfig(
-            locale=self.settings.locale,
-            timezone=self.settings.timezone_id,
-            user_agent=self.settings.user_agent,
-            session_seed=self.settings.session_seed,
-            stealth_minimal=True,
-        )
+        antidetect = await antidetect_config(self.settings, self._proxy)
         await apply_antidetect_playwright(context, config=antidetect)
         await context.route("**/*", self._guard_navigation)
         context.on("page", self._register_connection_page)

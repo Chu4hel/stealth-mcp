@@ -756,7 +756,7 @@ def _attach_adapter(
 async def test_attach_marks_existing_tabs_as_user_owned(settings: Settings) -> None:
     user_page = _FakePage(url="https://mail.example/")
     adapter, _ = _attach_adapter(settings, user_page)
-    user_id = adapter._page_ids[user_page]
+    user_id = adapter._page_ids[id(user_page)]
 
     assert user_id in adapter._foreign_tabs
     assert (await adapter.list_tabs())[0]["owned"] is False

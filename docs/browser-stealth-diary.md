@@ -9,29 +9,6 @@
 Формат записи: что выяснилось → как обошлись в MCP → что предложить библиотеке.
 Новые записи добавляются сверху, по датам.
 
-## 2026-12-07. Гео в cookie: `current_path` и отсутствие API состояния сессии
-
-Проверка наличия в DNS упирается в город, а город живёт в cookie `current_path`:
-PHP-сериализованный объект с полями `city` и `cityName`. Без записи этой cookie
-гео-зависимые цена и наличие непроверяемы: `/cheboksary/` отдаёт 404, виджет города
-не рендерится до гидрации, подсунутый в URL `city_path` игнорируется.
-
-- **В библиотеке нет API cookie и хранилищ.** Ни `browser-stealth`, ни протокол драйвера
-  не давали ни чтения, ни записи cookie: `document.cookie` не видит `httpOnly` и не
-  задаёт `domain`/`SameSite`, а без контекста Playwright/CDP это тупик.
-  MCP: миксин `browser/session_state.py` → инструменты `browser_cookies_get`,
-  `browser_cookies_set`, `browser_storage_get`, `browser_storage_set`. Cookie читаются
-  и пишутся через движок (`context.cookies`/`add_cookies`, `browser.cookies` в nodriver),
-  хранилища — через `evaluate` с общим для обоих бэкендов скриптом.
-  Библиотеке: `cookies(tab, urls=None) -> list[Cookie]`, `set_cookies(tab, cookies)`,
-  `storage(tab, kind="local")` и типизированные модели cookie с валидацией
-  «домен или URL обязателен» — сейчас каждый потребитель пишет это сам.
-- **У nodriver cookie приходят объектами CDP.** `browser.cookies.get_all()` отдаёт
-  `cdp.network.Cookie` со змеиным регистром (`http_only`, `same_site` как enum), а
-  Playwright — словари с `httpOnly`/`sameSite`. Пришлось нормализовать в общем виде;
-  фильтра по URL у nodriver нет, поэтому домен и путь сравниваются вручную.
-  Библиотеке: отдавать cookie в одном формате независимо от движка.
-
 ## 2026-12-06. Разведка цен на живых магазинах: готовность, наличие, антибот
 
 Прогон на реальных задачах (DNS, Wildberries, Ozon, Авито, Ситилинк) на бэкенде
@@ -67,13 +44,24 @@ nodriver. Почти все пробелы — не про «пройти кап
   вместо общего `UnexpectedToolError`. Библиотеке: `page_kind(tab)` и типизированные ошибки
   (`timeout`, `blocked`, `not_found`) вместо одного класса.
 
-- **Нет доступа к cookie.** DNS держит город в cookie `current_path` (PHP-сериализованный
-  объект `{"city": uuid, "cityName": ...}`), и от неё зависят и цены, и фильтр
-  `?stock=now-today-tomorrow`. Переключить город на Чебоксары не удалось: `/cheboksary/`
-  отдаёт 404, `/shops/cheboksary/` только перечисляет адреса, виджет выбора города не
-  рендерится до гидрации, а подсунутая `city_path` игнорируется.
-  Библиотеке/MCP: `cookies_get/set` и `storage_get/set`; без них гео-зависимые
-  цена/наличие/доставка непроверяемы в принципе.
+- **Нет доступа к cookie.** Гео-проверка шла на сайте магазина DNS: город держится в
+  cookie `current_path` (PHP-сериализованный объект `{"city": uuid, "cityName": ...}`),
+  и от неё зависят и цены, и фильтр `?stock=now-today-tomorrow`. Переключить город на
+  Чебоксары не удалось: `/cheboksary/` отдаёт 404, `/shops/cheboksary/` только
+  перечисляет адреса, виджет выбора города не рендерится до гидрации, а подсунутая
+  `city_path` игнорируется.
+  MCP: `browser_cookies_get/set` и `browser_storage_get/set` (`browser/session_state.py`):
+  cookie читаются и пишутся через движок (`context.cookies`/`add_cookies`, `browser.cookies`
+  в nodriver), хранилища — через общий для обоих бэкендов `evaluate`. Значение cookie
+  передаётся строкой без разбора, поэтому PHP-сериализацию можно писать как есть:
+  `browser_cookies_set(cookies=[{"name": "current_path", "value": "<строка из браузера>",
+  "domain": ".dns-shop.ru"}])`, дальше `browser_navigate` на карточку и `browser_page_kind`
+  для контроля, что сайт не подменил страницу проверкой.
+  У nodriver cookie приходят объектами `cdp.network.Cookie` (змеиный регистр, `same_site`
+  как enum), у Playwright — словари с `httpOnly`/`sameSite`; MCP нормализует оба вида и
+  сам сравнивает домен и путь, потому что фильтра по URL у nodriver нет.
+  Библиотеке: `cookies(tab, urls=None)`, `set_cookies(tab, cookies)`, `storage(tab, kind)`
+  с типизированной моделью cookie (обязателен домен или URL) и одним форматом на оба движка.
 
 - **Нет структурированного извлечения.** Цены тянулись `browser_evaluate` с рукописным JS:
   у DNS в блоке покупки рядом с ценой стоит «от 1 023 ₽/ мес.», и регэксп по `innerText`

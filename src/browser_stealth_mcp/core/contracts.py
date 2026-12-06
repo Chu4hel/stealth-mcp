@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .extract_models import ExtractField, ExtractSpec, ExtractType
 from .locator_models import AssertionSpec, LocatorSpec
 
 
@@ -109,6 +110,9 @@ __all__ = [
     "AssertionSpec",
     "CookieSpec",
     "ExecutionMetadata",
+    "ExtractField",
+    "ExtractSpec",
+    "ExtractType",
     "LocatorSpec",
     "OperationEvent",
     "OperationObserver",

@@ -21,6 +21,7 @@ from browser_stealth_mcp.browser.driver import (
     TabHandle,
 )
 from browser_stealth_mcp.browser.errors import translate_errors
+from browser_stealth_mcp.browser.extract_mixin import BrowserExtractMixin
 from browser_stealth_mcp.browser.page_kind import (
     PageState,
     classify_page,
@@ -54,6 +55,7 @@ class BrowserAdapterBase(
     BrowserAssertionsMixin,
     BrowserScreenshotMixin,
     BrowserCanvasFramesMixin,
+    BrowserExtractMixin,
 ):
     """Реализует публичный контракт поверх примитивов одного драйвера."""
 

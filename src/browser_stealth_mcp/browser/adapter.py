@@ -9,6 +9,7 @@ from browser_stealth_mcp.browser.connection import ConnectionMode
 from browser_stealth_mcp.core.contracts import (
     AssertionSpec,
     CookieSpec,
+    ExtractSpec,
     LocatorSpec,
     StorageKind,
     VisionRegion,
@@ -339,6 +340,17 @@ class BrowserAdapter(Protocol):
 
         Returns:
             Результат выполнения JavaScript.
+        """
+        ...
+
+    async def extract(self, *, spec: ExtractSpec) -> dict[str, Any]:
+        """Извлекает записи по декларативной схеме без произвольного JavaScript.
+
+        Args:
+            spec: Поля записи, селектор записей, лимит и локаль.
+
+        Returns:
+            Записи с приведёнными типами и счётчиками пропусков.
         """
         ...
 

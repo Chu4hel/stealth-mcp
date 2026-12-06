@@ -28,6 +28,7 @@ def test_expected_tools_are_registered() -> None:
         "browser_scroll",
         "browser_wait",
         "browser_text",
+        "browser_extract",
         "browser_screenshot",
         "browser_tab_new",
         "browser_tabs",

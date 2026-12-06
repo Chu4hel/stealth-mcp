@@ -16,6 +16,7 @@ from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import (
     CookieSpec,
     ExecutionMetadata,
+    ExtractSpec,
     OperationEvent,
     OperationObserver,
     StorageKind,
@@ -50,6 +51,7 @@ _OPERATION_METHODS = {
     "storage_get": "storage_get",
     "storage_set": "storage_set",
     "extract_text": "extract_text",
+    "extract": "extract",
     "screenshot": "screenshot",
     "evaluate": "evaluate",
     "new_tab": "new_tab",
@@ -401,6 +403,17 @@ class BrowserService(BrowserActionOperationsMixin):
         if max_chars < 100:
             raise BrowserMcpError("max_chars должен быть не меньше 100.")
         return await self.adapter.extract_text(max_chars=max_chars)
+
+    async def extract(self, *, spec: ExtractSpec) -> dict[str, Any]:
+        """Извлекает записи страницы по декларативной схеме.
+
+        Args:
+            spec: Поля записи, селектор записей, лимит и локаль.
+
+        Returns:
+            Записи с приведёнными типами и счётчиками пропусков.
+        """
+        return await self.adapter.extract(spec=spec)
 
     async def screenshot(
         self,

@@ -11,7 +11,12 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from browser_stealth_mcp.browser.adapter import ConnectionMode, WaitUntil
 from browser_stealth_mcp.browser.factory import create_adapter
 from browser_stealth_mcp.config.settings import Settings
-from browser_stealth_mcp.core.contracts import CookieSpec, LocatorSpec, StorageKind
+from browser_stealth_mcp.core.contracts import (
+    CookieSpec,
+    ExtractSpec,
+    LocatorSpec,
+    StorageKind,
+)
 from browser_stealth_mcp.core.errors import BrowserMcpError
 from browser_stealth_mcp.core.models import Screenshot
 from browser_stealth_mcp.observability.tracing import OperationTracer
@@ -95,6 +100,8 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
         instructions=(
             "Начните с browser_launch, затем browser_navigate и browser_snapshot. "
             "Режим auto подключается к найденному CDP-браузеру, иначе создаёт новый. "
+            "Структурированные данные извлекайте через browser_extract по схеме "
+            "селекторов и типов, а не через browser_evaluate с рукописным JavaScript. "
             "Для последовательной пакетной работы используйте browser_task_submit, "
             "browser_task_get, browser_task_result и browser_task_cancel. "
             "Не обходите CAPTCHA и антибот-защиту без разрешения владельца сайта."
@@ -352,6 +359,21 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
     async def browser_text(ctx: Context[AppState, Any], max_chars: int = 12_000) -> dict[str, Any]:
         """Извлекает видимый текст body с ограничением размера ответа."""
         return await execute(ctx, "extract_text", dict[str, Any], max_chars=max_chars)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def browser_extract(
+        ctx: Context[AppState, Any],
+        schema: ExtractSpec,
+    ) -> dict[str, Any]:
+        """Извлекает данные по декларативной схеме: селекторы и типы полей.
+
+        Модель не пишет JavaScript и не получает HTML: поля описываются как
+        {selector, type}, где type — text, number, money, percent, date, datetime,
+        attr, href, src или bool. Суммы возвращаются числом с кодом валюты,
+        проценты — числом, даты — ISO 8601, разделители разбираются по локали
+        страницы; повторяющиеся записи задаются item, лимит — limit.
+        """
+        return await execute(ctx, "extract", dict[str, Any], spec=schema)
 
     @server.tool(annotations=_READ_ONLY)
     async def browser_screenshot(

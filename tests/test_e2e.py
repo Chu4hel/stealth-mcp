@@ -11,11 +11,16 @@ import pytest
 from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
+from browser_stealth_mcp.core.extract_models import ExtractField, ExtractSpec
 
 _HTML = b"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>MCP test</title></head>
 <body><h1>Browser test</h1><label>Name <input id="name" name="name"></label>
 <button id="submit" type="button">Send</button><p id="result" role="status"></p>
+<div class="card"><a class="name" href="/p/1">GeForce RTX 5060</a>
+<span class="price">10 499 &#8381; &#1086;&#1090; 1 023 &#8381;/&#1084;&#1077;&#1089;</span></div>
+<div class="card"><a class="name" href="/p/2">GeForce RTX 5070</a>
+<span class="price">&#1086;&#1090; 54 999 &#8381;</span></div>
 <script>document.querySelector('#submit').addEventListener('click', () => {
   document.querySelector('#result').textContent = 'Hello, ' + document.querySelector('#name').value;
 });</script></body></html>"""
@@ -106,6 +111,21 @@ async def test_browser_golden_path(local_page_url: str, tmp_path: Path) -> None:
         await browser.wait_for(selector="#result", text=None, timeout_ms=5000)
         text = await browser.extract_text(max_chars=2000)
         assert "Hello, Alice" in text["text"]
+        data = await browser.extract(
+            spec=ExtractSpec(
+                item=".card",
+                fields={
+                    "name": ExtractField(selector=".name"),
+                    "price": ExtractField(selector=".price", type="money"),
+                    "url": ExtractField(selector=".name", type="href"),
+                },
+            )
+        )
+        assert data["count"] == 2
+        assert data["truncated"] is False
+        assert data["items"][0]["price"] == {"amount": 10_499, "currency": "RUB"}
+        assert data["items"][1]["price"] == {"amount": 54_999, "currency": "RUB", "from": True}
+        assert data["items"][0]["url"].endswith("/p/1")
         screenshot = await browser.screenshot(full_page=False, image_format="png")
         assert screenshot.data.startswith(b"\x89PNG")
         assert screenshot.path.is_file()

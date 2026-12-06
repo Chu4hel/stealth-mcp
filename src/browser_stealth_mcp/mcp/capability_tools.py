@@ -7,9 +7,11 @@ from typing import Any, Literal, TypeVar, cast
 from mcp.server.mcpserver import Context, MCPServer
 
 from browser_stealth_mcp.core.contracts import AssertionSpec, LocatorSpec, VisionRegion
+from browser_stealth_mcp.core.errors import BrowserMcpError
 
 from .server_state import AppState
 from .tool_annotations import DESTRUCTIVE, MUTATING, READ_ONLY
+from .tool_errors import tool_error
 
 _ResultT = TypeVar("_ResultT")
 
@@ -30,7 +32,10 @@ def register_capability_tools(server: MCPServer[AppState]) -> None:
         result_type: type[_ResultT],
         arguments: dict[str, Any],
     ) -> _ResultT:
-        return cast(_ResultT, await state(ctx).service.execute(operation, arguments))
+        try:
+            return cast(_ResultT, await state(ctx).service.execute(operation, arguments))
+        except BrowserMcpError as error:
+            raise tool_error(error) from None
 
     @server.tool(annotations=READ_ONLY)
     async def browser_assert(

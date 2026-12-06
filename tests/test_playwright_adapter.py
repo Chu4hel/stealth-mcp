@@ -15,11 +15,17 @@ from pydantic import SecretStr
 from browser_stealth_mcp.browser import playwright_adapter as adapter_module
 from browser_stealth_mcp.browser import playwright_tabs as tabs_module
 from browser_stealth_mcp.browser.connection import CDPEndpoint
+from browser_stealth_mcp.browser.page_kind import PageState, markup_probe_script
 from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
 from browser_stealth_mcp.browser.vision import VisionMatch
 from browser_stealth_mcp.config.settings import Settings
-from browser_stealth_mcp.core.contracts import LocatorSpec
-from browser_stealth_mcp.core.errors import BrowserMcpError
+from browser_stealth_mcp.core.contracts import CookieSpec, LocatorSpec
+from browser_stealth_mcp.core.errors import (
+    BrowserBlockedError,
+    BrowserMcpError,
+    BrowserNotFoundError,
+    BrowserTimeoutError,
+)
 
 
 class _FakeLocator:
@@ -98,6 +104,8 @@ class _FakeContext:
         self.pages: list[_FakePage] = []
         self.listeners: dict[str, list[Any]] = {}
         self.close = AsyncMock()
+        self.cookies = AsyncMock(return_value=[])
+        self.add_cookies = AsyncMock()
 
     def on(self, event: str, handler: Any) -> None:
         self.listeners.setdefault(event, []).append(handler)
@@ -250,6 +258,8 @@ async def test_navigate_current_or_new_tab(adapter: PlaywrightAdapter, new_tab: 
     assert result["url"] == "https://example.com/next"
     assert result["tab_count"] == (2 if new_tab else 1)
     assert len(context.pages) == (2 if new_tab else 1)
+    assert result["page_kind"] == "empty"
+    assert "page_summary" in result
     assert adapter._active_frame is None
 
 
@@ -871,3 +881,180 @@ async def test_visual_cursor_skipped_for_headless_own_browser(
     await adapter.click(selector=None, x=10, y=10, button="left")
 
     assert _FakeCursor.instances == []
+
+
+async def test_page_kind_reports_real_classification(adapter: PlaywrightAdapter) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+
+    result = await adapter.page_kind()
+
+    assert result["page_kind"] == "empty"
+    assert result["title"] == "Example"
+    assert result["markers"] == []
+    assert "page_kind=empty" in result["summary"]
+    assert any(call.args == (markup_probe_script(),) for call in page.evaluate.await_args_list)
+
+
+async def test_wait_on_blocked_page_reports_blocked(adapter: PlaywrightAdapter) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    page.text.wait_for.side_effect = PlaywrightTimeoutError("not yet")
+    adapter._page_state = AsyncMock(
+        return_value=PageState(
+            "blocked",
+            url="https://www.avito.ru/",
+            title="Доступ ограничен: проблема с IP",
+            markers=("доступ ограничен", "проблема с IP"),
+        )
+    )
+
+    with pytest.raises(BrowserBlockedError) as raised:
+        await adapter.wait_for(selector=None, text="Купить", timeout_ms=1000)
+
+    assert raised.value.code == "blocked"
+    assert "page_kind=blocked" in str(raised.value)
+    assert "проблема с IP" in str(raised.value)
+
+
+async def test_wait_for_absent_element_reports_not_found(adapter: PlaywrightAdapter) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    page.text.wait_for.side_effect = PlaywrightTimeoutError("not yet")
+    adapter._page_state = AsyncMock(return_value=PageState("ok"))
+    adapter._target_present = AsyncMock(return_value=False)
+
+    with pytest.raises(BrowserNotFoundError) as raised:
+        await adapter.wait_for(selector=None, text="Купить", timeout_ms=1000)
+
+    assert raised.value.code == "not_found"
+    assert "не найден" in str(raised.value)
+
+
+async def test_wait_for_hidden_element_reports_timeout(adapter: PlaywrightAdapter) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    page.text.wait_for.side_effect = PlaywrightTimeoutError("not yet")
+    adapter._page_state = AsyncMock(return_value=PageState("ok"))
+    adapter._target_present = AsyncMock(return_value=True)
+
+    with pytest.raises(BrowserTimeoutError) as raised:
+        await adapter.wait_for(selector=None, text="Купить", timeout_ms=1000)
+
+    assert raised.value.code == "timeout"
+    assert "не стал видимым" in str(raised.value)
+
+
+async def test_cookies_get_returns_active_tab_cookies(adapter: PlaywrightAdapter) -> None:
+    context = adapter._connection.require_context()
+    context.cookies.return_value = [
+        {
+            "name": "current_path",
+            "value": 'O:8:"stdClass":2:{s:4:"city";s:12:"cheboksary";}',
+            "domain": ".example.com",
+            "path": "/",
+            "expires": 1900000000.0,
+            "httpOnly": True,
+            "secure": True,
+            "sameSite": "Lax",
+        }
+    ]
+
+    result = await adapter.cookies_get()
+
+    context.cookies.assert_awaited_once_with(["https://example.com/"])
+    assert result["count"] == 1
+    cookie = result["cookies"][0]
+    assert cookie["name"] == "current_path"
+    assert cookie["domain"] == ".example.com"
+    assert cookie["http_only"] is True
+    assert cookie["same_site"] == "Lax"
+
+
+async def test_cookies_get_uses_explicit_urls(adapter: PlaywrightAdapter) -> None:
+    context = adapter._connection.require_context()
+
+    await adapter.cookies_get(urls=["https://example.com/cheboksary"])
+
+    context.cookies.assert_awaited_once_with(["https://example.com/cheboksary"])
+    with pytest.raises(BrowserMcpError, match="allowlist"):
+        await adapter.cookies_get(urls=["https://evil.test/"])
+
+
+async def test_cookies_set_maps_common_fields_to_playwright(
+    adapter: PlaywrightAdapter,
+) -> None:
+    context = adapter._connection.require_context()
+    spec = CookieSpec(
+        name="current_path",
+        value="city",
+        url="https://example.com/",
+        http_only=True,
+        same_site="Lax",
+    )
+
+    result = await adapter.cookies_set(cookies=[spec])
+
+    assert result["set"] == 1
+    context.add_cookies.assert_awaited_once_with(
+        [
+            {
+                "name": "current_path",
+                "value": "city",
+                "path": "/",
+                "url": "https://example.com/",
+                "httpOnly": True,
+                "secure": False,
+                "sameSite": "Lax",
+            }
+        ]
+    )
+    assert "Перезагрузите" in result["hint"]
+
+
+async def test_cookies_set_by_domain_and_policy_guard(adapter: PlaywrightAdapter) -> None:
+    context = adapter._connection.require_context()
+
+    result = await adapter.cookies_set(
+        cookies=[CookieSpec(name="a", value="b", domain=".example.com", expires=7)]
+    )
+
+    assert result["set"] == 1
+    assert context.add_cookies.await_args.args[0][0] == {
+        "name": "a",
+        "value": "b",
+        "path": "/",
+        "domain": ".example.com",
+        "expires": 7.0,
+        "httpOnly": False,
+        "secure": False,
+    }
+    with pytest.raises(BrowserMcpError, match="allowlist"):
+        await adapter.cookies_set(
+            cookies=[CookieSpec(name="a", value="b", url="https://evil.test/")]
+        )
+    with pytest.raises(BrowserMcpError, match="хотя бы одну"):
+        await adapter.cookies_set(cookies=[])
+
+
+async def test_storage_get_and_set_use_js_and_validate(adapter: PlaywrightAdapter) -> None:
+    page = adapter._pages[adapter._active_tab_id or ""]
+    page.evaluate = AsyncMock(return_value={"city_path": "O:8:city"})
+
+    read = await adapter.storage_get(kind="local", key="city_path")
+
+    assert read == {"kind": "local", "count": 1, "values": {"city_path": "O:8:city"}}
+    script, payload = page.evaluate.await_args.args
+    assert "localStorage" in script
+    assert payload == {"kind": "local", "key": "city_path"}
+
+    page.evaluate = AsyncMock(return_value=2)
+    written = await adapter.storage_set(values={"city": "Чебоксары"}, kind="session")
+
+    assert written == {"kind": "session", "set": 2}
+    script, payload = page.evaluate.await_args.args
+    assert "sessionStorage" in script
+    assert payload == {"kind": "session", "values": {"city": "Чебоксары"}}
+
+    with pytest.raises(BrowserMcpError, match="хотя бы одну пару"):
+        await adapter.storage_set(values={})
+    with pytest.raises(BrowserMcpError, match="Ключ хранилища"):
+        await adapter.storage_set(values={"  ": "value"})
+    with pytest.raises(BrowserMcpError, match="Ключ хранилища"):
+        await adapter.storage_get(key="   ")

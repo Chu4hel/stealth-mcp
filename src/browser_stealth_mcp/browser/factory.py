@@ -21,6 +21,7 @@ _PLAYWRIGHT_CAPABILITIES = frozenset(
     {
         "attach",
         "canvas_frames",
+        "cookies",
         "dialogs",
         "downloads",
         "frames",
@@ -29,6 +30,7 @@ _PLAYWRIGHT_CAPABILITIES = frozenset(
         "profiles",
         "screenshots",
         "snapshot",
+        "storage",
         "uploads",
         "vision",
     }
@@ -36,12 +38,14 @@ _PLAYWRIGHT_CAPABILITIES = frozenset(
 
 _NODRIVER_CAPABILITIES = frozenset(
     {
+        "cookies",
         "dialogs",
         "navigation",
         "pages",
         "profiles",
         "screenshots",
         "snapshot",
+        "storage",
         "uploads",
         "vision",
     }

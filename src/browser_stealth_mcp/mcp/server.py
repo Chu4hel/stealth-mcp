@@ -11,7 +11,8 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from browser_stealth_mcp.browser.adapter import ConnectionMode, WaitUntil
 from browser_stealth_mcp.browser.factory import create_adapter
 from browser_stealth_mcp.config.settings import Settings
-from browser_stealth_mcp.core.contracts import LocatorSpec
+from browser_stealth_mcp.core.contracts import CookieSpec, LocatorSpec, StorageKind
+from browser_stealth_mcp.core.errors import BrowserMcpError
 from browser_stealth_mcp.core.models import Screenshot
 from browser_stealth_mcp.observability.tracing import OperationTracer
 from browser_stealth_mcp.parallel.parallel_runner import ParallelRunner
@@ -25,6 +26,7 @@ from .server_state import AppState
 from .tool_annotations import DESTRUCTIVE as _DESTRUCTIVE
 from .tool_annotations import MUTATING as _MUTATING
 from .tool_annotations import READ_ONLY as _READ_ONLY
+from .tool_errors import tool_error
 
 _ResultT = TypeVar("_ResultT")
 
@@ -112,7 +114,10 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
         result_type: type[_ResultT],
         **arguments: Any,
     ) -> _ResultT:
-        return cast(_ResultT, await service(ctx).execute(operation, arguments))
+        try:
+            return cast(_ResultT, await service(ctx).execute(operation, arguments))
+        except BrowserMcpError as error:
+            raise tool_error(error) from None
 
     @server.tool(annotations=_MUTATING)
     async def browser_launch(
@@ -140,6 +145,45 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
     async def browser_status(ctx: Context[AppState, Any]) -> dict[str, Any]:
         """Возвращает статус браузера, активной вкладки, URL и версию Chromium."""
         return await execute(ctx, "status", dict[str, Any])
+
+    @server.tool(annotations=_READ_ONLY)
+    async def browser_page_kind(ctx: Context[AppState, Any]) -> dict[str, Any]:
+        """Определяет вид страницы: ok, challenge, blocked или empty, с признаками."""
+        return await execute(ctx, "page_kind", dict[str, Any])
+
+    @server.tool(annotations=_READ_ONLY)
+    async def browser_cookies_get(
+        ctx: Context[AppState, Any],
+        urls: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Возвращает cookies: по умолчанию для активной вкладки, иначе по списку urls."""
+        return await execute(ctx, "cookies_get", dict[str, Any], urls=urls)
+
+    @server.tool(annotations=_MUTATING)
+    async def browser_cookies_set(
+        ctx: Context[AppState, Any],
+        cookies: list[CookieSpec],
+    ) -> dict[str, Any]:
+        """Записывает cookies (гео, сессия, согласия). Перезагрузите страницу после записи."""
+        return await execute(ctx, "cookies_set", dict[str, Any], cookies=cookies)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def browser_storage_get(
+        ctx: Context[AppState, Any],
+        kind: StorageKind = "local",
+        key: str | None = None,
+    ) -> dict[str, Any]:
+        """Читает localStorage или sessionStorage активной вкладки."""
+        return await execute(ctx, "storage_get", dict[str, Any], kind=kind, key=key)
+
+    @server.tool(annotations=_MUTATING)
+    async def browser_storage_set(
+        ctx: Context[AppState, Any],
+        values: dict[str, str],
+        kind: StorageKind = "local",
+    ) -> dict[str, Any]:
+        """Записывает пары ключ — значение в localStorage или sessionStorage."""
+        return await execute(ctx, "storage_set", dict[str, Any], values=values, kind=kind)
 
     @server.tool(annotations=_MUTATING)
     async def browser_navigate(

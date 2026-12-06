@@ -36,7 +36,7 @@ async def test_stdio_server_lists_tools_and_calls_status() -> None:
                     await asyncio.sleep(0.01)
 
     assert initialized.server_info.name == "browser-stealth"
-    assert len(tools.tools) == 51
+    assert len(tools.tools) == 56
     assert not status.is_error
     assert not queue_status.is_error
     assert not submitted.is_error

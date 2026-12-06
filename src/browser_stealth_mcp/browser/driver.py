@@ -16,7 +16,7 @@ DOM-часть протокола намеренно повторяет подм
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -233,6 +233,38 @@ class BrowserDriver(Protocol):
 
         Returns:
             Результат вычисления.
+        """
+
+    async def cookies(
+        self,
+        page: TabHandle,
+        *,
+        urls: Sequence[str] | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """Возвращает cookies контекста.
+
+        Args:
+            page: вкладка браузера.
+            urls: адреса для фильтра, иначе все cookies контекста.
+
+        Returns:
+            Cookies в исходном виде движка.
+        """
+
+    async def set_cookies(
+        self,
+        page: TabHandle,
+        cookies: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """Записывает cookies в контекст.
+
+        Args:
+            page: вкладка браузера.
+            cookies: cookie с полями name, value, domain или url, path, expires,
+                http_only, secure, same_site.
+
+        Returns:
+            Количество записанных cookies.
         """
 
     async def add_init_script(self, page: TabHandle, script: str) -> None:

@@ -6,7 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from browser_stealth_mcp.browser.adapter import BrowserAdapter
-from browser_stealth_mcp.core.contracts import ExecutionMetadata, LocatorSpec, OperationObserver
+from browser_stealth_mcp.core.contracts import (
+    CookieSpec,
+    ExecutionMetadata,
+    LocatorSpec,
+    OperationObserver,
+)
 from browser_stealth_mcp.core.errors import BrowserMcpError
 from browser_stealth_mcp.services.service import BrowserService
 
@@ -197,3 +202,44 @@ async def test_observer_failure_does_not_break_browser_operation(
 
     assert result == {"launched": False}
     observer.observe.assert_awaited_once()
+
+
+async def test_execute_dispatches_cookies_and_storage(
+    service: BrowserService,
+    adapter: AsyncMock,
+) -> None:
+    adapter.cookies_get.return_value = {"count": 0, "cookies": []}
+    adapter.cookies_set.return_value = {"set": 1, "hint": "Перезагрузите страницу"}
+    adapter.storage_get.return_value = {"kind": "local", "count": 0, "values": {}}
+    adapter.storage_set.return_value = {"kind": "session", "set": 1}
+
+    assert await service.execute("cookies_get", {"urls": ["https://example.com/"]}) == {
+        "count": 0,
+        "cookies": [],
+    }
+    assert await service.execute(
+        "cookies_set",
+        {"cookies": [{"name": "current_path", "value": "city", "domain": ".dns-shop.ru"}]},
+    ) == {"set": 1, "hint": "Перезагрузите страницу"}
+    cookie = adapter.cookies_set.await_args.kwargs["cookies"][0]
+    assert isinstance(cookie, CookieSpec)
+    assert cookie.domain == ".dns-shop.ru"
+    assert await service.execute("storage_get", {"kind": "session", "key": "city"}) == {
+        "kind": "local",
+        "count": 0,
+        "values": {},
+    }
+    assert await service.execute("storage_set", {"values": {"city": "Чебоксары"}}) == {
+        "kind": "session",
+        "set": 1,
+    }
+
+
+async def test_execute_rejects_cookie_without_target(
+    service: BrowserService,
+    adapter: AsyncMock,
+) -> None:
+    with pytest.raises(BrowserMcpError, match="domain или url"):
+        await service.execute("cookies_set", {"cookies": [{"name": "a", "value": "b"}]})
+
+    adapter.cookies_set.assert_not_awaited()

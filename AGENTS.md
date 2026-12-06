@@ -8,7 +8,7 @@
 
 - `core/` — общие модели, контракты, ошибки и модели локаторов.
 - `config/` — загрузка настроек и политики URL.
-- `browser/` — база адаптера `base.py` (оркестрация поверх протокола и миксины `playwright_capabilities.py`, `playwright_assertions.py`, `playwright_tabs.py`), бэкенды `playwright_backend.py`/`drivers/nodriver_backend.py`, подключение, прокси и выравнивание гео, сборка `fingerprint_chromium.py`, локаторы, vision, search и файловая политика.
+- `browser/` — база адаптера `base.py` (оркестрация поверх протокола и миксины `playwright_capabilities.py`, `playwright_assertions.py`, `playwright_tabs.py`, `session_state.py` — cookies и storage), бэкенды `playwright_backend.py`/`drivers/nodriver_backend.py`, подключение, прокси и выравнивание гео, сборка `fingerprint_chromium.py`, локаторы, vision, search и файловая политика.
 - `browser/drivers/` — драйверы движков: `PlaywrightDriver` лежит в `browser/playwright_adapter.py` (адаптер — в `browser/playwright_backend.py`, вспомогательное — в `browser/playwright_support.py`), `NodriverDriver` — в `browser/drivers/nodriver.py` (адаптер — в `browser/drivers/nodriver_backend.py`, локаторы, профиль и диалоги — в `nodriver_locators.py`, `nodriver_profile.py`, `nodriver_dialogs.py`). Драйвер — единственное место, где код знает про конкретный движок; всё остальное работает через протокол `browser/driver.py` (типы — `browser/driver_types.py`, локаторы — `browser/driver_locators.py`, диалоги и скачивания — `browser/driver_dialogs.py`).
 - `services/` — валидация браузерных операций и расширенных возможностей.
 - `tasks/` — устойчивая SQLite-очередь, worker и публичный фасад.
@@ -51,5 +51,6 @@
 - Python 3.11+, строгая типизация и русскоязычные сообщения об ошибках.
 - Браузерные операции выполняются последовательно.
 - Секреты не попадают в логи, статусы и публичные результаты задач.
+- Cookie и storage доступны на обоих бэкендах; значения cookie и хранилищ возвращаются модели, но не пишутся в события и метрики.
 - При attach сервер считает вкладки, открытые до подключения, пользовательскими: он их не закрывает и не переключает в них фокус. Свои вкладки ограничены `max_tabs` (по умолчанию 7) и закрываются при завершении сессии.
 - Локальный `.env` не коммитить.

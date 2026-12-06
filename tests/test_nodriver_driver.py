@@ -453,3 +453,68 @@ def test_factory_selects_backend_and_reports_capabilities(settings: Settings) ->
 def test_nodriver_adapter_builds_driver(settings: Settings) -> None:
     adapter = NodriverAdapter(settings)
     assert isinstance(adapter._driver, NodriverDriver)
+
+
+def test_cookie_matches_url_by_domain_and_path() -> None:
+    cookie = {"domain": ".avito.ru", "path": "/cheboksary"}
+
+    assert nodriver_module._cookie_matches_url(cookie, "https://www.avito.ru/cheboksary/telefony")
+    assert not nodriver_module._cookie_matches_url(cookie, "https://www.avito.ru/moskva")
+    assert not nodriver_module._cookie_matches_url(cookie, "https://example.com/")
+    assert not nodriver_module._cookie_matches_url({"domain": ""}, "https://avito.ru/")
+
+
+@pytest.mark.asyncio
+async def test_cookies_get_and_set_through_cdp(settings: Settings) -> None:
+    driver = _driver(settings)
+    keep = SimpleNamespace(
+        name="current_path",
+        value="city=cheboksary",
+        domain=".example.com",
+        path="/",
+        expires=1.0,
+        http_only=True,
+        secure=True,
+        same_site=SimpleNamespace(value="Lax"),
+    )
+    drop = SimpleNamespace(
+        name="other",
+        value="x",
+        domain=".other.test",
+        path="/",
+        expires=None,
+        http_only=False,
+        secure=False,
+        same_site=None,
+    )
+    set_all = AsyncMock()
+    driver._browser = SimpleNamespace(
+        cookies=SimpleNamespace(get_all=AsyncMock(return_value=[keep, drop]), set_all=set_all)
+    )
+
+    cookies = await driver.cookies(None, urls=["https://www.example.com/cheboksary"])  # type: ignore[arg-type]
+
+    assert [item["name"] for item in cookies] == ["current_path"]
+    assert cookies[0]["http_only"] is True
+    assert cookies[0]["same_site"] == "Lax"
+
+    written = await driver.set_cookies(  # type: ignore[arg-type]
+        None,
+        [
+            {
+                "name": "current_path",
+                "value": "city",
+                "domain": ".example.com",
+                "path": "/",
+                "http_only": False,
+                "secure": False,
+                "same_site": "Lax",
+            }
+        ],
+    )
+
+    assert written == 1
+    param = set_all.await_args.args[0][0]
+    assert param.name == "current_path"
+    assert param.domain == ".example.com"
+    assert getattr(param.same_site, "value", param.same_site) == "Lax"

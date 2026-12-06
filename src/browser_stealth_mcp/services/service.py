@@ -14,10 +14,12 @@ from pydantic import TypeAdapter, ValidationError
 from browser_stealth_mcp.browser.adapter import BrowserAdapter, ConnectionMode, WaitUntil
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import (
+    CookieSpec,
     ExecutionMetadata,
     LocatorSpec,
     OperationEvent,
     OperationObserver,
+    StorageKind,
 )
 from browser_stealth_mcp.core.errors import BrowserMcpError
 from browser_stealth_mcp.core.models import Screenshot
@@ -42,6 +44,11 @@ _OPERATION_METHODS = {
     "select_option": "select_option",
     "scroll": "scroll",
     "wait_for": "wait_for",
+    "page_kind": "page_kind",
+    "cookies_get": "cookies_get",
+    "cookies_set": "cookies_set",
+    "storage_get": "storage_get",
+    "storage_set": "storage_set",
     "extract_text": "extract_text",
     "screenshot": "screenshot",
     "evaluate": "evaluate",
@@ -488,6 +495,70 @@ class BrowserService:
             timeout_ms=timeout_ms,
             fallback_locator=fallback_locator,
         )
+
+    async def page_kind(self) -> dict[str, Any]:
+        """Определяет вид активной страницы.
+
+        Returns:
+            Вид страницы (ok/challenge/blocked/empty), адрес, заголовок и признаки.
+        """
+        return await self.adapter.page_kind()
+
+    async def cookies_get(self, *, urls: list[str] | None = None) -> dict[str, Any]:
+        """Возвращает cookies контекста.
+
+        Args:
+            urls: Адреса для фильтра. Без них — cookies активной вкладки.
+
+        Returns:
+            Количество и список cookies.
+        """
+        return await self.adapter.cookies_get(urls=urls)
+
+    async def cookies_set(self, *, cookies: list[CookieSpec]) -> dict[str, Any]:
+        """Записывает cookies в контекст.
+
+        Args:
+            cookies: Cookies с обязательным domain или url.
+
+        Returns:
+            Сколько cookies записано.
+        """
+        return await self.adapter.cookies_set(cookies=cookies)
+
+    async def storage_get(
+        self,
+        *,
+        kind: StorageKind = "local",
+        key: str | None = None,
+    ) -> dict[str, Any]:
+        """Читает localStorage или sessionStorage активной вкладки.
+
+        Args:
+            kind: Вид хранилища.
+            key: Конкретный ключ или все записи.
+
+        Returns:
+            Вид хранилища и найденные записи.
+        """
+        return await self.adapter.storage_get(kind=kind, key=key)
+
+    async def storage_set(
+        self,
+        *,
+        values: dict[str, str],
+        kind: StorageKind = "local",
+    ) -> dict[str, Any]:
+        """Записывает значения в localStorage или sessionStorage.
+
+        Args:
+            values: Пары «ключ — значение».
+            kind: Вид хранилища.
+
+        Returns:
+            Вид хранилища и количество записанных записей.
+        """
+        return await self.adapter.storage_set(values=values, kind=kind)
 
     async def extract_text(self, *, max_chars: int) -> dict[str, Any]:
         """Извлекает текст страницы с ограничением количества символов.

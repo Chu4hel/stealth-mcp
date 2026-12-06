@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import weakref
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -49,6 +50,26 @@ from browser_stealth_mcp.core.contracts import VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
 
 logger = setup_logger(__name__, file_logging=False)
+
+
+def _playwright_cookie(cookie: Mapping[str, Any]) -> dict[str, Any]:
+    """Переводит cookie из общего вида в формат Playwright."""
+    payload: dict[str, Any] = {
+        "name": cookie["name"],
+        "value": cookie["value"],
+        "path": cookie.get("path") or "/",
+    }
+    if cookie.get("url"):
+        payload["url"] = cookie["url"]
+    else:
+        payload["domain"] = cookie.get("domain")
+    if cookie.get("expires") is not None:
+        payload["expires"] = float(cookie["expires"])
+    payload["httpOnly"] = bool(cookie.get("http_only"))
+    payload["secure"] = bool(cookie.get("secure"))
+    if cookie.get("same_site"):
+        payload["sameSite"] = cookie["same_site"]
+    return payload
 
 
 class PlaywrightDriver(PlaywrightScreenshotMixin):
@@ -342,6 +363,42 @@ class PlaywrightDriver(PlaywrightScreenshotMixin):
         if arg is None:
             return await target.evaluate(script)
         return await target.evaluate(script, arg)
+
+    async def cookies(
+        self,
+        page: TabHandle,
+        *,
+        urls: Sequence[str] | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """Возвращает cookies контекста.
+
+        Args:
+            page: вкладка браузера.
+            urls: адреса для фильтра, иначе все cookies контекста.
+
+        Returns:
+            Cookies в формате Playwright.
+        """
+        return list(await self._connection.require_context().cookies(list(urls) if urls else None))
+
+    async def set_cookies(
+        self,
+        page: TabHandle,
+        cookies: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """Записывает cookies в контекст.
+
+        Args:
+            page: вкладка браузера.
+            cookies: cookie с полями name, value, domain или url, path, expires,
+                http_only, secure, same_site.
+
+        Returns:
+            Количество записанных cookies.
+        """
+        payload = [_playwright_cookie(cookie) for cookie in cookies]
+        await self._connection.require_context().add_cookies(cast(Any, payload))
+        return len(payload)
 
     async def add_init_script(self, page: TabHandle, script: str) -> None:
         """Регистрирует скрипт, выполняемый в каждом новом документе вкладки.

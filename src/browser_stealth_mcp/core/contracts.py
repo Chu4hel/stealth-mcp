@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .locator_models import AssertionSpec, LocatorSpec
 
@@ -19,6 +19,50 @@ class VisionRegion(BaseModel):
     y: int = Field(ge=0)
     width: int = Field(gt=0)
     height: int = Field(gt=0)
+
+
+StorageKind = Literal["local", "session"]
+
+
+class CookieSpec(BaseModel):
+    """Cookie для записи в контекст браузера."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=256)
+    value: str = Field(max_length=4096)
+    domain: str | None = Field(default=None, min_length=1, max_length=253)
+    path: str = Field(default="/", min_length=1, max_length=1024)
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
+    expires: float | None = None
+    http_only: bool = False
+    secure: bool = False
+    same_site: Literal["Strict", "Lax", "None"] | None = None
+
+    @model_validator(mode="after")
+    def _require_domain_or_url(self) -> CookieSpec:
+        if not self.domain and not self.url:
+            raise ValueError("Укажите domain или url, чтобы браузер знал, куда писать cookie.")
+        return self
+
+    def as_browser_dict(self) -> dict[str, Any]:
+        """Представление cookie без пустых полей для драйвера."""
+        payload: dict[str, Any] = {
+            "name": self.name,
+            "value": self.value,
+            "path": self.path,
+            "http_only": self.http_only,
+            "secure": self.secure,
+        }
+        if self.domain is not None:
+            payload["domain"] = self.domain
+        if self.url is not None:
+            payload["url"] = self.url
+        if self.expires is not None:
+            payload["expires"] = self.expires
+        if self.same_site is not None:
+            payload["same_site"] = self.same_site
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,9 +103,11 @@ class OperationObserver(Protocol):
 
 __all__ = [
     "AssertionSpec",
+    "CookieSpec",
     "ExecutionMetadata",
     "LocatorSpec",
     "OperationEvent",
     "OperationObserver",
+    "StorageKind",
     "VisionRegion",
 ]

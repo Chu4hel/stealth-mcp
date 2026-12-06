@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from browser_stealth_mcp.core.errors import BrowserMcpError
+from browser_stealth_mcp.core.errors import BrowserMcpError, BrowserTimeoutError
 
 
 @asynccontextmanager
@@ -20,13 +20,17 @@ async def translate_errors(action: str) -> AsyncIterator[None]:
 
     Yields:
         Управление блоку, ошибки которого преобразуются в BrowserMcpError.
+
+    Raises:
+        BrowserTimeoutError: Если операция не уложилась в таймаут.
+        BrowserMcpError: Если Playwright вернул ошибку.
     """
     try:
         yield
     except BrowserMcpError:
         raise
     except PlaywrightTimeoutError as exc:
-        raise BrowserMcpError(f"Таймаут во время операции: {action}.") from exc
+        raise BrowserTimeoutError(f"Таймаут во время операции: {action}.") from exc
     except PlaywrightError as exc:
         raise BrowserMcpError(
             f"Ошибка браузера во время операции: {action}. {exc.message}"

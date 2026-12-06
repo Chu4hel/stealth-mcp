@@ -6,7 +6,13 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from browser_stealth_mcp.browser.connection import ConnectionMode
-from browser_stealth_mcp.core.contracts import AssertionSpec, LocatorSpec, VisionRegion
+from browser_stealth_mcp.core.contracts import (
+    AssertionSpec,
+    CookieSpec,
+    LocatorSpec,
+    StorageKind,
+    VisionRegion,
+)
 from browser_stealth_mcp.core.models import Screenshot
 
 WaitUntil = Literal["load", "domcontentloaded", "networkidle", "commit"]
@@ -247,6 +253,70 @@ class BrowserAdapter(Protocol):
 
         Returns:
             Число кадров, размер, пути к файлам и ASCII-вид кадра.
+        """
+        ...
+
+    async def page_kind(self) -> dict[str, Any]:
+        """Определяет вид активной страницы.
+
+        Returns:
+            Вид страницы (ok/challenge/blocked/empty), адрес, заголовок и признаки.
+        """
+        ...
+
+    async def cookies_get(self, *, urls: list[str] | None = None) -> dict[str, Any]:
+        """Возвращает cookies контекста.
+
+        Args:
+            urls: Адреса для фильтра. Без них — cookies активной вкладки.
+
+        Returns:
+            Количество и список cookies.
+        """
+        ...
+
+    async def cookies_set(self, *, cookies: list[CookieSpec]) -> dict[str, Any]:
+        """Записывает cookies в контекст.
+
+        Args:
+            cookies: Cookies с обязательным domain или url.
+
+        Returns:
+            Сколько cookies записано.
+        """
+        ...
+
+    async def storage_get(
+        self,
+        *,
+        kind: StorageKind = "local",
+        key: str | None = None,
+    ) -> dict[str, Any]:
+        """Читает localStorage или sessionStorage активной вкладки.
+
+        Args:
+            kind: Вид хранилища.
+            key: Конкретный ключ или все записи.
+
+        Returns:
+            Вид хранилища и найденные записи.
+        """
+        ...
+
+    async def storage_set(
+        self,
+        *,
+        values: dict[str, str],
+        kind: StorageKind = "local",
+    ) -> dict[str, Any]:
+        """Записывает значения в localStorage или sessionStorage.
+
+        Args:
+            values: Пары «ключ — значение».
+            kind: Вид хранилища.
+
+        Returns:
+            Вид хранилища и количество записанных записей.
         """
         ...
 

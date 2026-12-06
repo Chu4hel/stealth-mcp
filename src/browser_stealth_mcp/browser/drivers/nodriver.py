@@ -13,8 +13,9 @@ from __future__ import annotations
 import base64
 import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 from browser_stealth import (
     async_click,
@@ -67,6 +68,37 @@ _DOWNLOAD_UNSUPPORTED = (
     "Скачивание файлов по действию в браузере не поддерживается бэкендом nodriver."
 )
 _INIT_SCRIPT_UNSUPPORTED = "Скрипты для новых документов не поддерживаются бэкендом nodriver."
+
+
+def _same_site_value(value: Any) -> Any:
+    """Приводит SameSite к имени значения enum, если драйвер вернул enum."""
+    return getattr(value, "value", value)
+
+
+def _cookie_item(cookie: Any) -> dict[str, Any]:
+    """Переводит cookie CDP в общий вид."""
+    return {
+        "name": cookie.name,
+        "value": cookie.value,
+        "domain": cookie.domain,
+        "path": cookie.path,
+        "expires": cookie.expires,
+        "http_only": cookie.http_only,
+        "secure": cookie.secure,
+        "same_site": _same_site_value(cookie.same_site),
+    }
+
+
+def _cookie_matches_url(cookie: Mapping[str, Any], url: str) -> bool:
+    """Проверяет, подходит ли cookie под адрес по домену и пути."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").casefold()
+    domain = str(cookie.get("domain") or "").lstrip(".").casefold()
+    if not host or not domain:
+        return False
+    if host != domain and not host.endswith(f".{domain}"):
+        return False
+    return (parts.path or "/").startswith(str(cookie.get("path") or "/"))
 
 
 async def _stop_browser(browser: Any) -> None:
@@ -132,6 +164,7 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
         self._connection_mode: ConnectionMode | None = None
         self._close_callbacks: dict[int, list[Callable[[TabHandle], None]]] = {}
         self._mouse_positions: dict[int, tuple[float, float]] = {}
+        self._url_cache: dict[int, str] = {}
         self._profile_dir = settings.effective_profile_dir
         self._reset_dialogs()
 
@@ -279,7 +312,13 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             Текущий URL.
         """
         target = getattr(page, "target", None)
-        return str(getattr(target, "url", "") or "")
+        value = str(getattr(target, "url", "") or "")
+        if value:
+            return value
+        # nodriver после `get()` не всегда обновляет TargetInfo: адрес остаётся
+        # пустым, хотя вкладка уже на нужной странице. Тогда отдаём адрес,
+        # запомненный в `goto()`.
+        return self._url_cache.get(id(page), "")
 
     async def title(self, page: TabHandle) -> str | None:
         """Возвращает заголовок вкладки или None.
@@ -293,6 +332,19 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
         value = await cast(Tab, page).evaluate("document.title")
         return None if value is None else str(value)
 
+    async def _remember_url(self, page: TabHandle) -> None:
+        """Запоминает фактический адрес вкладки после перехода.
+
+        Args:
+            page: вкладка браузера.
+        """
+        try:
+            current = await cast(Tab, page).evaluate("location.href")
+        except Exception:
+            return
+        if current:
+            self._url_cache[id(page)] = str(current)
+
     async def goto(
         self, page: TabHandle, url: str, *, wait_until: WaitUntil = "domcontentloaded"
     ) -> None:
@@ -304,6 +356,7 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
             wait_until: условие загрузки (nodriver ждёт загрузки документа).
         """
         await cast(Tab, page).get(url)
+        await self._remember_url(page)
 
     async def go_back(self, page: TabHandle) -> None:
         """Переходит назад в истории.
@@ -448,6 +501,65 @@ class NodriverDriver(NodriverProfileMixin, NodriverDialogsMixin):
         if arg is None:
             return await tab.evaluate(script)
         return await tab.evaluate(f"({script})({json.dumps(arg, ensure_ascii=False)})")
+
+    async def cookies(
+        self,
+        page: TabHandle,
+        *,
+        urls: Sequence[str] | None = None,
+    ) -> list[Mapping[str, Any]]:
+        """Возвращает cookies браузера.
+
+        Args:
+            page: вкладка браузера.
+            urls: адреса для фильтра по домену и пути.
+
+        Returns:
+            Cookies в общем виде.
+        """
+        self.ensure_ready()
+        raw = await self._browser.cookies.get_all()
+        items: list[Mapping[str, Any]] = [_cookie_item(cookie) for cookie in raw]
+        if not urls:
+            return items
+        return [item for item in items if any(_cookie_matches_url(item, url) for url in urls)]
+
+    async def set_cookies(
+        self,
+        page: TabHandle,
+        cookies: Sequence[Mapping[str, Any]],
+    ) -> int:
+        """Записывает cookies через CDP.
+
+        Args:
+            page: вкладка браузера.
+            cookies: cookie с полями name, value, domain или url, path, expires,
+                http_only, secure, same_site.
+
+        Returns:
+            Количество записанных cookies.
+        """
+        self.ensure_ready()
+        params = [
+            cdp.network.CookieParam(
+                name=cookie["name"],
+                value=cookie["value"],
+                url=cookie.get("url"),
+                domain=cookie.get("domain"),
+                path=cookie.get("path") or "/",
+                expires=cookie.get("expires"),
+                http_only=bool(cookie.get("http_only")),
+                secure=bool(cookie.get("secure")),
+                same_site=(
+                    cdp.network.CookieSameSite(cookie["same_site"])
+                    if cookie.get("same_site")
+                    else None
+                ),
+            )
+            for cookie in cookies
+        ]
+        await self._browser.cookies.set_all(params)
+        return len(params)
 
     async def add_init_script(self, page: TabHandle, script: str) -> None:
         """Сообщает, что nodriver не умеет регистрировать скрипты новых документов.

@@ -24,6 +24,11 @@ from browser_stealth_mcp.browser.driver import (
 )
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.browser.locators import LocatorResolution
+from browser_stealth_mcp.browser.page_kind import (
+    PageState,
+    classify_page,
+    markup_probe_script,
+)
 from browser_stealth_mcp.browser.playwright_assertions import (
     BrowserAssertionsMixin,
 )
@@ -33,16 +38,23 @@ from browser_stealth_mcp.browser.playwright_capabilities import (
 from browser_stealth_mcp.browser.playwright_tabs import BrowserTabsMixin
 from browser_stealth_mcp.browser.proxy_config import masked_proxy
 from browser_stealth_mcp.browser.screenshot import BrowserScreenshotMixin
+from browser_stealth_mcp.browser.session_state import BrowserSessionStateMixin
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import LocatorSpec
-from browser_stealth_mcp.core.errors import BrowserMcpError
+from browser_stealth_mcp.core.errors import (
+    BrowserBlockedError,
+    BrowserMcpError,
+    BrowserNotFoundError,
+    BrowserTimeoutError,
+)
 
 logger = setup_logger(__name__, file_logging=False)
 
 
 class BrowserAdapterBase(
     BrowserTabsMixin,
+    BrowserSessionStateMixin,
     BrowserCapabilitiesMixin,
     BrowserAssertionsMixin,
     BrowserScreenshotMixin,
@@ -136,12 +148,24 @@ class BrowserAdapterBase(
             else:
                 page = await self._require_page()
             await self._driver.goto(page, url, wait_until=wait_until)
-            self.policy.validate(self._driver.url(page))
+            self._validate_landed_url(page, url)
             self._active_frame = None
             status = await self._status_unlocked()
+            status.update(self._page_state_fields(await self._page_state(page, status=status)))
             if closed_tabs:
                 status["closed_tabs"] = closed_tabs
             return status
+
+    async def page_kind(self) -> dict[str, Any]:
+        """Определяет вид активной страницы.
+
+        Returns:
+            Вид страницы (``ok``/``challenge``/``blocked``/``empty``), адрес,
+            заголовок и найденные признаки.
+        """
+        async with self._lock, translate_errors("определение вида страницы"):
+            page = await self._require_page()
+            return (await self._page_state(page)).as_dict()
 
     async def snapshot(self, *, max_nodes: int = 100, text_limit: int = 500) -> dict[str, Any]:
         """Возвращает снимок страницы. Args: max_nodes: узлы; text_limit: текст. Returns: снимок."""
@@ -488,41 +512,95 @@ class BrowserAdapterBase(
 
         Returns:
             Состояние браузера после появления элемента или текста.
+
+        Raises:
+            BrowserBlockedError: страница показала проверку или блокировку.
+            BrowserNotFoundError: элемента или текста нет на странице.
+            BrowserTimeoutError: элемент есть, но не стал видимым за отведённое время.
         """
         async with self._lock, translate_errors("ожидание элемента"):
             if (selector is None) == (text is None):
                 raise BrowserMcpError("Укажите ровно одно из полей: selector или text.")
-            context = await self._locator_context()
+            page = await self._require_page()
             timeout = timeout_ms or self.settings.action_timeout_ms
-            if selector is None:
-                primary = context.get_by_text(text or "", exact=False).first
-                if fallback_locator is None:
-                    await primary.wait_for(state="visible", timeout=timeout)
-                    return await self._status_unlocked()
-                primary_timeout = max(1, timeout // 2)
-                try:
-                    await primary.wait_for(state="visible", timeout=primary_timeout)
-                    return await self._status_unlocked()
-                except Exception:
-                    resolution = await self._resolver.resolve(
-                        context,
-                        fallback_locator,
-                        max(1, timeout - primary_timeout),
-                    )
-                    if resolution.locator is None and resolution.point is None:
-                        raise BrowserMcpError(
-                            "Не удалось определить элемент для ожидания."
-                        ) from None
-                    return await self._status_unlocked()
-            resolution = await self._resolve_action(
-                context,
-                selector,
-                fallback_locator,
-                timeout,
-            )
-            if resolution.locator is None and resolution.point is None:
-                raise BrowserMcpError("Не удалось определить элемент для ожидания.")
+            try:
+                await self._await_target(
+                    page,
+                    selector=selector,
+                    text=text,
+                    timeout=timeout,
+                    fallback_locator=fallback_locator,
+                )
+            except Exception as exc:
+                raise await self._wait_failure(
+                    page,
+                    selector=selector,
+                    text=text,
+                    timeout=timeout,
+                ) from exc
             return await self._status_unlocked()
+
+    async def _await_target(
+        self,
+        page: TabHandle,
+        *,
+        selector: str | None,
+        text: str | None,
+        timeout: int,
+        fallback_locator: LocatorSpec | None,
+    ) -> None:
+        context = await self._locator_context()
+        if selector is None:
+            primary = context.get_by_text(text or "", exact=False).first
+            if fallback_locator is None:
+                await primary.wait_for(state="visible", timeout=timeout)
+                return
+            primary_timeout = max(1, timeout // 2)
+            try:
+                await primary.wait_for(state="visible", timeout=primary_timeout)
+                return
+            except Exception:
+                resolution = await self._resolver.resolve(
+                    context,
+                    fallback_locator,
+                    max(1, timeout - primary_timeout),
+                )
+                if resolution.locator is None and resolution.point is None:
+                    raise BrowserNotFoundError(
+                        "Не удалось определить элемент для ожидания."
+                    ) from None
+                return
+        resolution = await self._resolve_action(
+            context,
+            selector,
+            fallback_locator,
+            timeout,
+        )
+        if resolution.locator is None and resolution.point is None:
+            raise BrowserNotFoundError("Не удалось определить элемент для ожидания.")
+
+    async def _wait_failure(
+        self,
+        page: TabHandle,
+        *,
+        selector: str | None,
+        text: str | None,
+        timeout: int,
+    ) -> BrowserMcpError:
+        target = f"селектор {selector}" if selector is not None else f"текст {text!r}"
+        state = await self._page_state(page)
+        if state.kind in ("challenge", "blocked"):
+            return BrowserBlockedError(
+                f"Вместо страницы показана проверка или блокировка: {state.summary} "
+                f"Не дождались элемента ({target})."
+            )
+        if not await self._target_present(page, selector=selector, text=text):
+            return BrowserNotFoundError(
+                f"Элемент не найден на странице ({target}): {state.summary}"
+            )
+        return BrowserTimeoutError(
+            f"Элемент есть в разметке, но не стал видимым за {timeout} мс ({target})."
+        )
 
     async def save_profile(self, name: str) -> Path:
         """Сохраняет профиль. Args: name: имя. Returns: путь к архиву."""
@@ -598,8 +676,21 @@ class BrowserAdapterBase(
         self.policy.validate(url)
         page = await self._require_page()
         await self._driver.goto(page, url)
-        self.policy.validate(self._driver.url(page))
+        self._validate_landed_url(page, url)
         self._active_frame = None
+
+    def _validate_landed_url(self, page: TabHandle, requested: str) -> None:
+        """Проверяет адрес, на который реально приземлилась вкладка.
+
+        Драйвер может не успеть обновить адрес: nodriver сразу после ``goto``
+        отдаёт пустую строку. Пустое значение трактуем как запрошенный адрес —
+        он уже прошёл проверку политики.
+
+        Args:
+            page: вкладка браузера.
+            requested: адрес, который запрашивали.
+        """
+        self.policy.validate(self._driver.url(page) or requested)
 
     def _require_context(self) -> None:
         self._driver.ensure_ready()
@@ -632,6 +723,69 @@ class BrowserAdapterBase(
                 self._active_frame = None
                 return candidate
         return None
+
+    async def _page_state(
+        self,
+        page: TabHandle,
+        *,
+        status: dict[str, Any] | None = None,
+    ) -> PageState:
+        """Собирает вид страницы из заголовка, адреса, текста и разметки."""
+        if status:
+            url = str(status.get("url") or "")
+            title = str(status.get("title") or "")
+        else:
+            url = str(self._driver.url(page) or "")
+            title = await self._page_title(page) or ""
+        return classify_page(
+            url=url,
+            title=title,
+            text=await self._page_text(page),
+            markup=await self._markup_markers(page),
+        )
+
+    @staticmethod
+    def _page_state_fields(page_state: PageState) -> dict[str, Any]:
+        return {
+            "page_kind": page_state.kind,
+            "page_markers": list(page_state.markers),
+            "page_summary": page_state.summary,
+        }
+
+    async def _page_text(self, page: TabHandle) -> str:
+        try:
+            info = await self._driver.extract_text(page, max_chars=4000)
+        except Exception:
+            return ""
+        if not isinstance(info, dict):
+            return ""
+        return str(info.get("text") or "")
+
+    async def _markup_markers(self, page: TabHandle) -> tuple[str, ...]:
+        try:
+            found = await self._driver.evaluate(page, markup_probe_script())
+        except Exception:
+            return ()
+        if not isinstance(found, list):
+            return ()
+        return tuple(name for name in found if isinstance(name, str))
+
+    async def _target_present(
+        self,
+        page: TabHandle,
+        *,
+        selector: str | None,
+        text: str | None,
+    ) -> bool:
+        if selector is not None:
+            script, arg = "sel => document.querySelector(sel) !== null", selector
+        else:
+            script = "text => (document.body ? document.body.innerText : '').includes(text)"
+            arg = text or ""
+        try:
+            return bool(await self._driver.evaluate(page, script, arg))
+        except Exception:
+            return False
 
     async def _status_unlocked(self) -> dict[str, Any]:
         state = self._driver.state()

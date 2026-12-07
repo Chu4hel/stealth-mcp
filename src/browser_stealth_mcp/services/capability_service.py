@@ -45,6 +45,46 @@ class BrowserCapabilities:
         """
         return await self.adapter.drag(source=source, target=target)
 
+    async def drag_offset(
+        self,
+        *,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int = 0,
+    ) -> dict[str, Any]:
+        """Перетаскивает ползунок из точки на заданное смещение.
+
+        Args:
+            x: координата X точки нажатия.
+            y: координата Y точки нажатия.
+            dx: смещение по X.
+            dy: смещение по Y.
+
+        Returns:
+            Состояние браузера и активной вкладки.
+        """
+        return await self.adapter.drag_offset(x=x, y=y, dx=dx, dy=dy)
+
+    async def captcha_detect(self) -> dict[str, Any]:
+        """Определяет вендора и состояние капчи на активной странице.
+
+        Returns:
+            Сведения о найденной капче или ``None``.
+        """
+        return await self.adapter.captcha_detect()
+
+    async def captcha_solve_turnstile(self, *, timeout_ms: int = 15_000) -> dict[str, Any]:
+        """Пытается пройти Cloudflare Turnstile человеко-подобным кликом.
+
+        Args:
+            timeout_ms: Максимальное время ожидания решения в миллисекундах.
+
+        Returns:
+            Состояние браузера и флаг успешного решения.
+        """
+        return await self.adapter.captcha_solve_turnstile(timeout_ms=timeout_ms)
+
     async def upload(
         self,
         *,

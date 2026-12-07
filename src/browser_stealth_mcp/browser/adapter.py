@@ -468,6 +468,46 @@ class BrowserAdapter(Protocol):
         """
         ...
 
+    async def drag_offset(
+        self,
+        *,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int = 0,
+    ) -> dict[str, Any]:
+        """Перетаскивает из точки на заданное смещение.
+
+        Args:
+            x: координата X точки нажатия.
+            y: координата Y точки нажатия.
+            dx: смещение по X.
+            dy: смещение по Y.
+
+        Returns:
+            Состояние браузера и активной вкладки.
+        """
+        ...
+
+    async def captcha_detect(self) -> dict[str, Any]:
+        """Определяет вендора и состояние капчи на активной странице.
+
+        Returns:
+            Сведения о найденной капче или ``None``.
+        """
+        ...
+
+    async def captcha_solve_turnstile(self, *, timeout_ms: int = 15_000) -> dict[str, Any]:
+        """Пытается пройти Cloudflare Turnstile человеко-подобным кликом.
+
+        Args:
+            timeout_ms: Максимальное время ожидания решения в миллисекундах.
+
+        Returns:
+            Состояние браузера и флаг успешного решения.
+        """
+        ...
+
     async def upload(
         self,
         *,

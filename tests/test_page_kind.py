@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from browser_stealth import CaptchaInfo, CaptchaState, CaptchaVendor
 
 from browser_stealth_mcp.browser.page_kind import (
     EMPTY_TEXT_LIMIT,
@@ -42,6 +43,52 @@ def test_challenge_page_from_address_and_text() -> None:
     assert state.kind == "challenge"
     assert "проверка безопасности" in state.markers
     assert "challenge в адресе" in state.markers
+
+
+def test_http_error_page_is_blocked() -> None:
+    state = classify_page(
+        url="https://example.com/broken",
+        title="502 Bad Gateway",
+        text="",
+        http_status=502,
+    )
+
+    assert state.kind == "blocked"
+    assert "HTTP 502" in state.markers
+
+
+def test_word_captcha_in_text_is_not_a_challenge() -> None:
+    state = classify_page(
+        url="https://2captcha.com/demo",
+        title="Captcha demo: Find out how captcha verification works",
+        text="Captcha demos showcase the functionality of captcha systems.",
+    )
+
+    assert state.kind == "ok"
+
+
+def test_captcha_from_library_is_a_challenge() -> None:
+    info = CaptchaInfo(vendor=CaptchaVendor.HCAPTCHA, state=CaptchaState.PRESENT)
+    state = classify_page(
+        url="https://example.com/",
+        title="Example",
+        text="Some content",
+        captcha=info,
+    )
+
+    assert state.kind == "challenge"
+    assert "капча hcaptcha" in state.markers
+
+    solved = CaptchaInfo(vendor=CaptchaVendor.HCAPTCHA, state=CaptchaState.SOLVED)
+    resolved_page = classify_page(
+        url="https://example.com/",
+        title="Example",
+        text="Some content",
+        markup=("виджет капчи",),
+        captcha=solved,
+    )
+    assert resolved_page.kind == "ok"
+    assert resolved_page.markers == ()
 
 
 def test_cloudflare_challenge_from_markup() -> None:

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from browser_stealth import detect_captcha
 from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
 from chutils.fs import ensure_dir
@@ -402,7 +403,30 @@ class BrowserAdapterBase(
             title=title,
             text=await self._page_text(page),
             markup=await self._markup_markers(page),
+            http_status=await self._http_status(page),
+            captcha=await self._captcha_state(page),
         )
+
+    async def _http_status(self, page: TabHandle) -> int | None:
+        """Возвращает код ответа основного документа или None."""
+        try:
+            raw = await self._driver.evaluate(
+                page,
+                "() => { const entry = performance.getEntriesByType('navigation')[0]; "
+                "return entry ? (entry.responseStatus || null) : null; }",
+            )
+        except Exception:
+            return None
+        if isinstance(raw, (int, float)) and 100 <= raw <= 599:
+            return int(raw)
+        return None
+
+    async def _captcha_state(self, page: TabHandle) -> Any:
+        """Возвращает результат детекта капчи browser-stealth или None."""
+        try:
+            return await detect_captcha(page)
+        except Exception:
+            return None
 
     @staticmethod
     def _page_state_fields(page_state: PageState) -> dict[str, Any]:

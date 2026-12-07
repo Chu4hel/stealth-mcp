@@ -21,8 +21,11 @@ _PLAYWRIGHT_CAPABILITIES = frozenset(
     {
         "attach",
         "canvas_frames",
+        "captcha_detect",
+        "captcha_solve_turnstile",
         "cookies",
         "dialogs",
+        "drag_offset",
         "downloads",
         "frames",
         "navigation",
@@ -38,8 +41,11 @@ _PLAYWRIGHT_CAPABILITIES = frozenset(
 
 _NODRIVER_CAPABILITIES = frozenset(
     {
+        "captcha_detect",
+        "captcha_solve_turnstile",
         "cookies",
         "dialogs",
+        "drag_offset",
         "navigation",
         "pages",
         "profiles",

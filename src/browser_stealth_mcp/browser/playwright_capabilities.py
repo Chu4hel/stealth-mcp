@@ -6,6 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit
 
+from browser_stealth import detect_captcha, human_drag, human_drag_offset, solve_cf_turnstile
 from chutils.fs import ensure_dir
 
 from browser_stealth_mcp.browser.driver import (
@@ -158,22 +159,92 @@ class BrowserCapabilitiesMixin(PlaywrightAssertionsMixin, _CapabilityHost):
                 target,
                 self.settings.action_timeout_ms,
             )
+            page = await self._require_page()
+            timeout = self.settings.action_timeout_ms / 1000.0
             if source_resolution.locator is not None and target_resolution.locator is not None:
-                await source_resolution.locator.drag_to(
+                await human_drag(
+                    page,
+                    source_resolution.locator,
                     target_resolution.locator,
-                    timeout=self.settings.action_timeout_ms,
+                    timeout=timeout,
                 )
+                await self._move_cursor_to_locator(page, target_resolution.locator)
             else:
-                page = await self._require_page()
                 source_point = await self._resolution_point(page, source_resolution)
                 target_point = await self._resolution_point(page, target_resolution)
-                await self._driver.mouse_move(page, *source_point)
-                await self._driver.mouse_down(page)
-                try:
-                    await self._driver.mouse_move(page, *target_point, steps=10)
-                finally:
-                    await self._driver.mouse_up(page)
+                dx = int(target_point[0] - source_point[0])
+                dy = int(target_point[1] - source_point[1])
+                await human_drag_offset(
+                    page,
+                    int(source_point[0]),
+                    int(source_point[1]),
+                    dx,
+                    dy,
+                )
+                await self._move_cursor(page, *target_point)
             return await self._status_unlocked()
+
+    async def drag_offset(
+        self,
+        *,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int = 0,
+    ) -> dict[str, Any]:
+        """Перетаскивает ползунок из точки на заданное смещение.
+
+        Args:
+            x: координата X точки нажатия.
+            y: координата Y точки нажатия.
+            dx: смещение по X.
+            dy: смещение по Y.
+
+        Returns:
+            Состояние браузера после перетаскивания.
+        """
+        async with self._lock, translate_errors("перетаскивание на смещение"):
+            page = await self._require_page()
+            await self._driver.drag_offset(page, x, y, dx, dy)
+            await self._move_cursor(page, x + dx, y + dy)
+            return await self._status_unlocked()
+
+    async def captcha_detect(self) -> dict[str, Any]:
+        """Определяет вендора и состояние капчи на активной странице.
+
+        Returns:
+            Сведения о найденной капче или ``None``.
+        """
+        async with self._lock, translate_errors("определение капчи"):
+            page = await self._require_page()
+            info = await detect_captcha(page)
+            return {
+                "captcha": (
+                    None
+                    if info is None
+                    else {"vendor": info.vendor.value, "state": info.state.value}
+                )
+            }
+
+    async def captcha_solve_turnstile(
+        self,
+        *,
+        timeout_ms: int = 15_000,
+    ) -> dict[str, Any]:
+        """Пытается пройти Cloudflare Turnstile человеко-подобным кликом.
+
+        Args:
+            timeout_ms: Максимальное время ожидания решения в миллисекундах.
+
+        Returns:
+            Состояние браузера и флаг успешного решения.
+        """
+        async with self._lock, translate_errors("решение Turnstile"):
+            page = await self._require_page()
+            solved = await solve_cf_turnstile(page, timeout=timeout_ms / 1000.0)
+            status = await self._status_unlocked()
+            status["solved"] = solved
+            return status
 
     async def upload(
         self,

@@ -134,6 +134,42 @@ def register_capability_tools(server: MCPServer[AppState]) -> None:
             {"source": source, "target": target},
         )
 
+    @server.tool(annotations=MUTATING)
+    async def browser_drag_offset(
+        ctx: Context[AppState, Any],
+        x: int,
+        y: int,
+        dx: int,
+        dy: int = 0,
+    ) -> dict[str, Any]:
+        """Перетаскивает ползунок из точки на смещение человеко-подобной траекторией."""
+        return await execute(
+            ctx,
+            "drag_offset",
+            dict[str, Any],
+            {"x": x, "y": y, "dx": dx, "dy": dy},
+        )
+
+    @server.tool(annotations=READ_ONLY)
+    async def browser_captcha_detect(
+        ctx: Context[AppState, Any],
+    ) -> dict[str, Any]:
+        """Определяет вендора и состояние капчи на активной странице."""
+        return await execute(ctx, "captcha_detect", dict[str, Any], {})
+
+    @server.tool(annotations=MUTATING)
+    async def browser_captcha_solve_turnstile(
+        ctx: Context[AppState, Any],
+        timeout_ms: int = 15_000,
+    ) -> dict[str, Any]:
+        """Пытается пройти Cloudflare Turnstile человеко-подобным кликом."""
+        return await execute(
+            ctx,
+            "captcha_solve_turnstile",
+            dict[str, Any],
+            {"timeout_ms": timeout_ms},
+        )
+
     @server.tool(annotations=READ_ONLY)
     async def browser_locator_resolve(
         ctx: Context[AppState, Any],

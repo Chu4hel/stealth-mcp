@@ -19,6 +19,7 @@ from capabilities_support import (
     _use_dom_resolution,
 )
 
+from browser_stealth_mcp.browser import playwright_capabilities as capabilities
 from browser_stealth_mcp.browser.vision import VisionMatch
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.core.contracts import AssertionSpec, LocatorSpec, VisionRegion
@@ -59,7 +60,14 @@ async def test_hover_supports_dom_and_vision(adapter: _FakeAdapter) -> None:
     adapter.page.mouse.move.assert_awaited_once_with(12.0, 34.0)
 
 
-async def test_drag_uses_drag_to_or_mouse_coordinates(adapter: _FakeAdapter) -> None:
+async def test_drag_delegates_to_humanized_motion(
+    adapter: _FakeAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    human_drag = AsyncMock()
+    human_drag_offset = AsyncMock()
+    monkeypatch.setattr(capabilities, "human_drag", human_drag)
+    monkeypatch.setattr(capabilities, "human_drag_offset", human_drag_offset)
+
     source = _FakeLocator()
     target = _FakeLocator()
     adapter._resolver.resolve = AsyncMock(side_effect=[_resolution(source), _resolution(target)])
@@ -68,7 +76,12 @@ async def test_drag_uses_drag_to_or_mouse_coordinates(adapter: _FakeAdapter) -> 
         source=LocatorSpec(selector="#source"), target=LocatorSpec(selector="#target")
     )
 
-    source.drag_to.assert_awaited_once_with(target, timeout=adapter.settings.action_timeout_ms)
+    human_drag.assert_awaited_once()
+    assert human_drag.await_args is not None
+    assert human_drag.await_args.args[0] is adapter.page
+    assert human_drag.await_args.args[1] is source
+    assert human_drag.await_args.args[2] is target
+    source.drag_to.assert_not_awaited()
 
     adapter._resolver.resolve = AsyncMock(
         side_effect=[
@@ -77,10 +90,41 @@ async def test_drag_uses_drag_to_or_mouse_coordinates(adapter: _FakeAdapter) -> 
         ]
     )
     await adapter.drag(source=LocatorSpec(vision="Source"), target=LocatorSpec(selector="#target"))
-    adapter.page.mouse.move.assert_any_await(1.0, 2.0)
-    adapter.page.mouse.move.assert_any_await(20.0, 25.0, steps=10)
-    adapter.page.mouse.down.assert_awaited_once_with()
-    adapter.page.mouse.up.assert_awaited_once_with()
+    human_drag_offset.assert_awaited_once_with(adapter.page, 1, 2, 19, 23)
+    adapter.page.mouse.down.assert_not_awaited()
+    adapter.page.mouse.up.assert_not_awaited()
+
+
+async def test_drag_offset_delegates_to_driver(adapter: _FakeAdapter) -> None:
+    adapter._driver.drag_offset = AsyncMock()
+
+    result = await adapter.drag_offset(x=10, y=20, dx=100, dy=5)
+
+    adapter._driver.drag_offset.assert_awaited_once_with(adapter.page, 10, 20, 100, 5)
+    assert result["url"] == adapter.page.url
+
+
+async def test_captcha_tools_delegate_to_library(
+    adapter: _FakeAdapter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = SimpleNamespace(
+        vendor=SimpleNamespace(value="hcaptcha"),
+        state=SimpleNamespace(value="present"),
+    )
+    detect = AsyncMock(return_value=info)
+    solve = AsyncMock(return_value=True)
+    monkeypatch.setattr(capabilities, "detect_captcha", detect)
+    monkeypatch.setattr(capabilities, "solve_cf_turnstile", solve)
+
+    assert await adapter.captcha_detect() == {"captcha": {"vendor": "hcaptcha", "state": "present"}}
+    detect.assert_awaited_once_with(adapter.page)
+
+    status = await adapter.captcha_solve_turnstile(timeout_ms=5000)
+    solve.assert_awaited_once_with(adapter.page, timeout=5.0)
+    assert status["solved"] is True
+
+    detect.return_value = None
+    assert await adapter.captcha_detect() == {"captcha": None}
 
 
 async def test_upload_enforces_settings_and_file_policy(

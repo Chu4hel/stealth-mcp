@@ -378,6 +378,17 @@ class BrowserDriver(Protocol):
             button: кнопка мыши.
         """
 
+    async def drag_offset(self, page: TabHandle, x: float, y: float, dx: float, dy: float) -> None:
+        """Перетаскивает из точки на смещение человеко-подобной траекторией.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X точки нажатия.
+            y: координата Y точки нажатия.
+            dx: смещение по X.
+            dy: смещение по Y.
+        """
+
     async def keyboard_press(self, page: TabHandle, key: str) -> None:
         """Нажимает клавишу на странице.
 

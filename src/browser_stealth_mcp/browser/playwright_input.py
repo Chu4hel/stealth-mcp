@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from browser_stealth import async_click, async_scroll_to, async_type_text
+from browser_stealth import async_click, async_scroll_to, async_type_text, human_drag_offset
 from playwright.async_api import Page
 
 from browser_stealth_mcp.browser.driver import Button, TabHandle
@@ -102,6 +102,18 @@ class PlaywrightInputMixin:
             page: вкладка браузера.
         """
         await cast(Page, page).mouse.up()
+
+    async def drag_offset(self, page: TabHandle, x: float, y: float, dx: float, dy: float) -> None:
+        """Перетаскивает ползунок на смещение с траекторией WindMouse.
+
+        Args:
+            page: вкладка браузера.
+            x: координата X точки нажатия.
+            y: координата Y точки нажатия.
+            dx: смещение по X.
+            dy: смещение по Y.
+        """
+        await human_drag_offset(cast(Page, page), int(x), int(y), int(dx), int(dy))
 
     async def mouse_click(
         self, page: TabHandle, x: float, y: float, *, button: Button = "left"

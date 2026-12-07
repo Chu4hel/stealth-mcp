@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
+
+if TYPE_CHECKING:
+    from browser_stealth import CaptchaInfo
 
 PageKind = Literal["ok", "challenge", "blocked", "empty"]
 
@@ -29,7 +32,6 @@ _TEXT_MARKERS: Final[tuple[tuple[PageKind, str, re.Pattern[str]], ...]] = (
     ("challenge", "проверка безопасности", re.compile(r"проверк[аиу]\s+безопасности")),
     ("challenge", "пройти проверку", re.compile(r"пройти\s+проверку")),
     ("challenge", "проверка на робота", re.compile(r"(?:вы|я)\s+не\s+робот|не\s+робот\b")),
-    ("challenge", "капча", re.compile(r"captcha|капч[аиу]")),
     ("challenge", "just a moment", re.compile(r"just\s+a\s+moment")),
     ("challenge", "attention required", re.compile(r"attention\s+required")),
     ("challenge", "checking your browser", re.compile(r"checking\s+your\s+browser")),
@@ -41,8 +43,9 @@ _TEXT_MARKERS: Final[tuple[tuple[PageKind, str, re.Pattern[str]], ...]] = (
 MARKUP_SELECTORS: Final[dict[str, str]] = {
     "форма firewall": 'form[class*="firewall"], [class*="firewall"]',
     "виджет капчи": (
-        'iframe[src*="captcha"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], '
-        'iframe[src*="turnstile"], [class*="captcha"], [id*="captcha"], [data-sitekey]'
+        'iframe[src*="hcaptcha.com"], div.h-captcha, [data-hcaptcha-widget-id], '
+        'iframe[src*="recaptcha"], div.g-recaptcha, [data-sitekey], '
+        '[class*="geetest"], img[src*="BotDetectCaptcha"], img[src*="Captcha.ashx"]'
     ),
     "виджет challenge": (
         'iframe[src*="challenges.cloudflare.com"], [class*="challenge"], [id*="challenge"]'
@@ -111,8 +114,18 @@ def classify_page(
     title: str | None,
     text: str | None,
     markup: tuple[str, ...] | list[str] = (),
+    http_status: int | None = None,
+    captcha: CaptchaInfo | None = None,
 ) -> PageState:
     """Определяет вид страницы по адресу, заголовку, тексту и разметке.
+
+    Args:
+        url: адрес страницы.
+        title: заголовок страницы.
+        text: видимый текст страницы.
+        markup: имена найденных селекторов разметки.
+        http_status: код ответа основного документа, если известен.
+        captcha: результат детекта капчи из browser-stealth.
 
     Returns:
         Вид страницы вместе с найденными признаками.
@@ -122,10 +135,21 @@ def classify_page(
     for kind, name, pattern in _TEXT_MARKERS:
         if pattern.search(haystack):
             detected[kind].append(name)
+    if http_status is not None and http_status >= 400:
+        detected["blocked"].append(f"HTTP {http_status}")
     for name in markup:
         markup_kind = _MARKUP_KINDS.get(name)
         if markup_kind is not None and name not in detected[markup_kind]:
             detected[markup_kind].append(name)
+    if captcha is not None and captcha.state.value != "solved":
+        name = f"капча {captcha.vendor.value}"
+        if name not in detected["challenge"]:
+            detected["challenge"].append(name)
+    elif captcha is not None:
+        # Решённая капча оставляет виджет в DOM, но больше не блокирует страницу.
+        detected["challenge"] = [
+            name for name in detected["challenge"] if name not in _MARKUP_KINDS
+        ]
 
     markers: list[str] = []
     for kind in ("blocked", "challenge"):

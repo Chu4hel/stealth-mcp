@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +22,7 @@ from browser_stealth_mcp.browser.driver import (
 )
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.browser.extract_mixin import BrowserExtractMixin
+from browser_stealth_mcp.browser.idle_watchdog import ActivityLock, IdleWatchdog
 from browser_stealth_mcp.browser.page_kind import (
     PageState,
     classify_page,
@@ -72,7 +72,8 @@ class BrowserAdapterBase(
             allowed_domains=settings.allowed_domains,
             block_private_networks=settings.block_private_networks,
         )
-        self._lock = asyncio.Lock()
+        self._idle = IdleWatchdog(settings.idle_timeout_seconds, self._close_after_idle)
+        self._lock = ActivityLock(self._idle)
         self._pages: dict[str, TabHandle] = {}
         self._page_ids: dict[int, str] = {}
         self._owned_tabs: set[str] = set()
@@ -108,7 +109,20 @@ class BrowserAdapterBase(
             )
             if url is not None:
                 await self._navigate_unlocked(url)
+            self._idle.start()
             return await self._status_unlocked()
+
+    async def _close_after_idle(self) -> bool:
+        """Закрывает браузер, если сессия действительно простаивает.
+
+        Returns:
+            True, если браузер закрыт и сторожу больше нечего делать.
+        """
+        if self._lock.locked():
+            return False
+        logger.info("Закрываю браузер после %s с простоя.", self.settings.idle_timeout_seconds)
+        await self.close()
+        return True
 
     async def close(self) -> dict[str, Any]:
         """Закрывает браузер и освобождает ресурсы. Returns: подтверждение закрытия."""
@@ -119,6 +133,7 @@ class BrowserAdapterBase(
                 await self._driver.close()
             finally:
                 self._clear_page_state()
+                await self._idle.stop()
             return {"launched": False, "closed": True}
 
     async def status(self) -> dict[str, Any]:

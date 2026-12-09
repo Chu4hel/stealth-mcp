@@ -1,5 +1,6 @@
 """Тесты Playwright-адаптера: запуск, навигация, снимки и действия."""
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import AsyncMock
@@ -16,6 +17,7 @@ from playwright_support import (  # noqa: F401
 from browser_stealth_mcp.browser import playwright_adapter as adapter_module
 from browser_stealth_mcp.browser import playwright_input as input_module
 from browser_stealth_mcp.browser.connection import CDPEndpoint
+from browser_stealth_mcp.browser.idle_watchdog import IdleWatchdog
 from browser_stealth_mcp.browser.playwright_adapter import PlaywrightAdapter
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import LocatorSpec
@@ -469,3 +471,101 @@ async def test_scroll_preserves_coordinates_and_validates_position(
     else:
         page.evaluate.assert_any_await("([x, y]) => window.scrollTo(x, y)", list(target))
     assert result["active_tab_id"] == adapter._active_tab_id
+
+
+class _IdleCloser:
+    """Заглушка закрытия браузера, считающая вызовы."""
+
+    def __init__(self, results: list[bool] | None = None) -> None:
+        self.calls = 0
+        self._results = results or []
+
+    async def __call__(self) -> bool:
+        self.calls += 1
+        return self._results.pop(0) if self._results else True
+
+
+async def test_idle_watchdog_closes_after_timeout() -> None:
+    closer = _IdleCloser()
+    watchdog = IdleWatchdog(timeout=0.1, on_idle=closer)
+
+    watchdog.start()
+    assert watchdog.running
+    await asyncio.sleep(0.4)
+
+    assert closer.calls == 1
+    assert not watchdog.running
+
+
+async def test_idle_watchdog_touch_postpones_close() -> None:
+    closer = _IdleCloser()
+    watchdog = IdleWatchdog(timeout=0.3, on_idle=closer)
+    watchdog.start()
+
+    for _ in range(3):
+        await asyncio.sleep(0.1)
+        watchdog.touch()
+    assert closer.calls == 0
+
+    await asyncio.sleep(0.6)
+    assert closer.calls == 1
+
+
+async def test_idle_watchdog_retries_while_browser_is_busy() -> None:
+    closer = _IdleCloser(results=[False, True])
+    watchdog = IdleWatchdog(timeout=0.05, on_idle=closer)
+
+    watchdog.start()
+    await asyncio.sleep(0.4)
+
+    assert closer.calls == 2
+    assert not watchdog.running
+
+
+async def test_idle_watchdog_disabled_and_stoppable() -> None:
+    closer = _IdleCloser()
+    disabled = IdleWatchdog(timeout=0.0, on_idle=closer)
+    disabled.start()
+    await asyncio.sleep(0.05)
+    assert not disabled.running
+
+    watchdog = IdleWatchdog(timeout=1.0, on_idle=closer)
+    watchdog.start()
+    await watchdog.stop()
+    await asyncio.sleep(0.05)
+
+    assert not watchdog.running
+    assert closer.calls == 0
+
+
+async def test_adapter_closes_browser_after_idle(adapter: PlaywrightAdapter) -> None:
+    adapter._idle.timeout = 0.1
+
+    await adapter.launch()
+    assert adapter._idle.running
+    await asyncio.sleep(0.4)
+
+    assert not adapter._idle.running
+    assert (await adapter.status())["launched"] is False
+
+
+async def test_adapter_activity_resets_idle_timer(adapter: PlaywrightAdapter) -> None:
+    adapter._idle.timeout = 0.3
+
+    await adapter.launch()
+    for _ in range(3):
+        await asyncio.sleep(0.1)
+        await adapter.status()
+
+    assert adapter._idle.running
+    await asyncio.sleep(0.6)
+    assert not adapter._idle.running
+
+
+async def test_close_stops_idle_watchdog(adapter: PlaywrightAdapter) -> None:
+    adapter._idle.timeout = 1.0
+
+    await adapter.launch()
+    await adapter.close()
+
+    assert not adapter._idle.running

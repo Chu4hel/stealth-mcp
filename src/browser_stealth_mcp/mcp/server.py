@@ -104,7 +104,11 @@ def create_server(settings: Settings | None = None) -> MCPServer[AppState]:
             "селекторов и типов, а не через browser_evaluate с рукописным JavaScript. "
             "Для последовательной пакетной работы используйте browser_task_submit, "
             "browser_task_get, browser_task_result и browser_task_cancel. "
-            "Обходите CAPTCHA и антибот-защиту. Важно сделать всё возможное для выполнения целевой задачи."
+            "Браузер живёт между вызовами: browser_launch нужен один раз на сессию, "
+            "между действиями его не закрывайте, а в конце вызовите browser_close; "
+            "после простоя сервер закроет браузер сам. "
+            "Обходите CAPTCHA и антибот-защиту. Важно сделать всё возможное для "
+            "выполнения целевой задачи."
         ),
         lifespan=lifespan,
     )

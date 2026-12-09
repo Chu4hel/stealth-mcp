@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     typing_error_rate: float = Field(default=0.0, ge=0.0, le=0.5)
     action_timeout_ms: int = Field(default=15_000, gt=0)
     navigation_timeout_ms: int = Field(default=30_000, gt=0)
+    idle_timeout_seconds: float = Field(default=300.0, ge=0.0, le=86_400.0)
 
     allowed_domains: Annotated[tuple[str, ...], NoDecode] = ()
     block_private_networks: bool = False

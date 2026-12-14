@@ -2,6 +2,21 @@
 name = "browser-stealth-mcp"
 version = "0.1.0"
 description = "MCP server for AI-driven browser automation with browser-stealth integration"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp", "browser-automation", "playwright", "antidetect", "llm-agents"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+    "Topic :: Software Development :: Testing",
+]
 requires-python = ">=3.11"
 dependencies = [
     "browser-stealth>=0.6.0",
@@ -70,4 +85,4 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 
 [tool.chutils.ai-lint]
-ignore = [".mlai", ".workbuddy-ai", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", ".captured-avito-429.html"]
+ignore = [".mlai", ".workbuddy-ai", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build"]

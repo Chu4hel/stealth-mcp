@@ -22,4 +22,5 @@ dist/
 *.log
 .mlai/
 .workbuddy-ai/
+.idea/
 .edge.txt

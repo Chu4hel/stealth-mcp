@@ -196,7 +196,14 @@ def clean_profile_caches(
 
 
 def format_report(report: CleanupReport) -> str:
-    """Собирает человекочитаемую строку отчёта об очистке."""
+    """Собирает человекочитаемую строку отчёта об очистке.
+
+    Args:
+        report: Отчёт об очистке одного каталога.
+
+    Returns:
+        Строка вида «удалено файлов: 3 (1.2 МБ); каталоги: screenshots».
+    """
     action = "будет удалено" if report.dry_run else "удалено"
     parts = [f"{action} файлов: {report.removed_files} ({report.removed_megabytes:.1f} МБ)"]
     if report.skipped_files:

@@ -107,45 +107,15 @@ wheels = [
 [[package]]
 name = "browser-stealth"
 version = "0.7.0"
-source = { editable = "../browser-stealth" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chutils" },
     { name = "pydantic" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "browser-stealth", extras = ["playwright", "nodriver", "selenium", "camoufox", "bidi", "crypto", "fingerprint", "redis", "testing"], marker = "extra == 'all'" },
-    { name = "browserforge", marker = "extra == 'fingerprint'", specifier = ">=1.2.0" },
-    { name = "camoufox", marker = "extra == 'camoufox'", specifier = ">=0.4.0" },
-    { name = "chutils", specifier = ">=4.0.0" },
-    { name = "cryptography", marker = "extra == 'crypto'", specifier = ">=41.0.0" },
-    { name = "httpx", marker = "extra == 'testing'", specifier = ">=0.27.0" },
-    { name = "nodriver", marker = "extra == 'nodriver'", specifier = ">=0.38" },
-    { name = "playwright", marker = "extra == 'playwright'", specifier = ">=1.40.0" },
-    { name = "pydantic", specifier = ">=2.10.0" },
-    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.0" },
-    { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0.0" },
-    { name = "selenium", marker = "extra == 'selenium'", specifier = ">=4.15.0" },
-    { name = "websockets", marker = "extra == 'bidi'", specifier = ">=14.0.0" },
+sdist = { url = "https://files.pythonhosted.org/packages/40/98/26592c2ccd68e1205b40a74df00344e93e0a2102e67d540bab191688af77/browser_stealth-0.7.0.tar.gz", hash = "sha256:34c7a29b6d56a1da68f4583ac3f9b1707ecee7ef712790f3b40995ffcc6a05af", size = 448014, upload-time = "2026-12-14T10:42:18.632Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/78/07368f52848b752a2eb9947c9b8be7089676d6c51aac4ff9cbc9c4f6e405/browser_stealth-0.7.0-py3-none-any.whl", hash = "sha256:1717e1cc210c2ea7971782977aacb2eb4dfb0c4caf7bf9c82fb0dddf56f6ff8a", size = 619281, upload-time = "2026-12-14T10:42:17.412Z" },
 ]
-provides-extras = ["playwright", "nodriver", "selenium", "camoufox", "bidi", "crypto", "fingerprint", "redis", "testing", "all"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "cryptography", specifier = ">=50.0.2" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "mypy", specifier = ">=2.3.1" },
-    { name = "playwright", specifier = ">=1.62.0" },
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "pytest-asyncio", specifier = ">=1.4.0" },
-    { name = "pytest-cov", specifier = ">=6.0.0" },
-    { name = "pytest-mock", specifier = ">=3.16.0" },
-    { name = "ruff", specifier = ">=0.16.9" },
-    { name = "selenium", specifier = ">=4.50.0" },
-    { name = "websockets", specifier = ">=17.1" },
-]
-docs = [{ name = "mkdocs-material", specifier = ">=9.5.0" }]
 
 [[package]]
 name = "browser-stealth-mcp"
@@ -174,7 +144,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "browser-stealth", editable = "../browser-stealth" },
+    { name = "browser-stealth", specifier = ">=0.7.0" },
     { name = "chutils", specifier = ">=4.0.0" },
     { name = "mcp", specifier = ">=1.12.0" },
     { name = "nodriver", specifier = ">=0.50.99" },

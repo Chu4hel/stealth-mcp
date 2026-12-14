@@ -49,12 +49,14 @@ uv pip install .
 browser-stealth-mcp --check
 ```
 
-Для разработки самого проекта нужен клон `browser-stealth` рядом (`../browser-stealth`) — источник `browser-stealth` подключён в `pyproject.toml` как editable:
+Для разработки самого проекта достаточно `uv sync` — `browser-stealth` ставится из PyPI:
 
 ```bash
 uv sync
 uv run browser-stealth-mcp --check
 ```
+
+Чтобы проверить правки самой библиотеки, поставьте её локально поверх: `uv pip install -e ../browser-stealth`.
 
 `--check` проверяет конфигурацию и печатает список зарегистрированных инструментов — удобно, чтобы убедиться, что сервер стартует.
 

@@ -10,8 +10,20 @@ from browser_stealth.fingerprint import install_fingerprint_chromium
 from chutils import setup_logger
 from chutils.typing import LoggerProtocol
 
-from .config.settings import load_settings
+from .config.settings import Settings, load_settings
+from .maintenance.state_cleanup import clean_profile_caches, clean_state
 from .mcp.server import create_server
+
+
+def _positive_days(value: str) -> int:
+    """Разбирает возраст артефактов из командной строки."""
+    try:
+        days = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("Ожидается целое число дней") from exc
+    if days <= 0:
+        raise argparse.ArgumentTypeError("Возраст должен быть больше нуля дней")
+    return days
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -28,6 +40,27 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fingerprint-chromium-dir",
         help="Каталог установки fingerprint-chromium (по умолчанию общий каталог системы)",
+    )
+    parser.add_argument(
+        "--clean-state",
+        action="store_true",
+        help="Удалить устаревшие скриншоты, трейсы, загрузки, отчёты и параллельные прогоны",
+    )
+    parser.add_argument(
+        "--older-than",
+        type=_positive_days,
+        metavar="DAYS",
+        help="Возраст артефактов в днях (по умолчанию STATE_RETENTION_DAYS)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Показать, что будет удалено, ничего не удаляя",
+    )
+    parser.add_argument(
+        "--clean-profile-cache",
+        action="store_true",
+        help="Удалить кэш Chromium в профиле, сохранив куки и логины",
     )
     return parser
 
@@ -51,8 +84,34 @@ def _install_fingerprint_chromium(logger: LoggerProtocol, target_dir: str | None
     logger.info("Включите его в настройках: BROWSER_STEALTH_MCP_FINGERPRINT_CHROMIUM=true")
 
 
+def _clean_storage(
+    args: argparse.Namespace,
+    settings: Settings,
+    logger: LoggerProtocol,
+) -> None:
+    """Очищает каталог состояния и кэш профиля по флагам командной строки.
+
+    Args:
+        args: разобранные аргументы командной строки.
+        settings: настройки сервера.
+        logger: логгер сервера.
+    """
+    days = args.older_than if args.older_than is not None else settings.state_retention_days
+    if days == 0:
+        logger.info("Очистка отключена: STATE_RETENTION_DAYS=0")
+        return
+    if args.clean_state:
+        clean_state(
+            settings.state_dir,
+            older_than_days=days,
+            dry_run=args.dry_run,
+        )
+    if args.clean_profile_cache:
+        clean_profile_caches(settings.effective_profile_dir, dry_run=args.dry_run)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    """Запускает MCP-сервер или проверяет его конфигурацию.
+    """Запускает MCP-сервер, проверяет конфигурацию или обслуживает каталог состояния.
 
     Args:
         argv: Аргументы командной строки; None использует аргументы текущего процесса.
@@ -63,6 +122,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     logger.setLevel(settings.log_level)
     if args.install_fingerprint_chromium:
         _install_fingerprint_chromium(logger, args.fingerprint_chromium_dir)
+        return
+    if args.clean_state or args.clean_profile_cache:
+        _clean_storage(args, settings, logger)
         return
     server = create_server(settings)
     if args.check:

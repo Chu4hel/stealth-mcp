@@ -93,6 +93,7 @@ uv run browser-stealth-mcp --check
 | `PROXY_SERVER` | — | Прокси `http://user:pass@host:port` |
 | `PROXY_GEO_ALIGN` | `false` | Подгонять таймзону и локаль под гео прокси |
 | `STATE_DIR` | `~/.browser-stealth-mcp` | Профили, скриншоты, трейсы, отчёты |
+| `STATE_RETENTION_DAYS` | `7` | Возраст артефактов для `--clean-state`; `0` отключает очистку |
 | `ALLOWED_DOMAINS` | — | Белый список доменов, остальные блокируются |
 | `ALLOW_EVALUATE` | `false` | Разрешить `browser_evaluate` |
 | `ACCEPT_DOWNLOADS` | `false` | Разрешить `browser_download` |
@@ -133,6 +134,21 @@ uv run browser-stealth-mcp --check
 3. `browser_click` / `browser_type` по идентификаторам из снимка.
 4. `browser_extract` — вытащить данные по схеме, без написания JS.
 5. `browser_profile_save` — сохранить куки и storage, если сессия нужна позже.
+
+## Обслуживание каталога состояния
+
+Каталог `STATE_DIR` растёт за счёт скриншотов, трассировок, скачанных файлов, отчётов и профилей параллельных запусков. Очистка удаляет их по возрасту, не трогая профиль браузера и очередь задач:
+
+```bash
+browser-stealth-mcp --clean-state --older-than 7 --dry-run   # посмотреть
+browser-stealth-mcp --clean-state --older-than 7             # удалить
+browser-stealth-mcp --clean-profile-cache --dry-run          # кэш Chromium в профиле
+```
+
+- `--clean-state` — скриншоты, трейсы, загрузки, отчёты, каталоги параллельных прогонов старше `--older-than` дней (по умолчанию `STATE_RETENTION_DAYS`, `0` выключает)
+- `--clean-profile-cache` — `Cache`, `Code Cache`, `GPUCache`, `ShaderCache`, `Service Worker/CacheStorage` внутри профиля; куки и логины остаются
+- `--dry-run` — показать объём и число файлов без удаления
+- профили полностью и `tasks.sqlite3` не удаляются никогда
 
 ## Безопасность
 

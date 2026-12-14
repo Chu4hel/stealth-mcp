@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     proxy_geo_online: bool = False
     proxy_geo_timeout: float = Field(default=3.0, gt=0.0, le=30.0)
     state_dir: Path = Field(default_factory=lambda: Path.home() / ".browser-stealth-mcp")
+    state_retention_days: int = Field(default=7, ge=0)
     profile_dir: Path | None = None
     profile_password: SecretStr | None = None
     screenshot_dir: Path | None = None

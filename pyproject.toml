@@ -46,6 +46,10 @@ dev = [
 requires = ["uv_build>=0.8.0,<0.13.0"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+source-include = ["tests/**", "examples/**"]
+wheel-exclude = ["**/AGENTS.md", "**/*.md", "**/__pycache__/**", "**/*.py[cod]", "**/.env*"]
+
 [tool.pytest.ini_options]
 addopts = ["--cov=browser_stealth_mcp", "--cov-report=term-missing"]
 asyncio_mode = "auto"

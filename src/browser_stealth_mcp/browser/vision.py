@@ -9,16 +9,12 @@ from importlib import import_module
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
-from PIL import Image, UnidentifiedImageError
-
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
 
 if TYPE_CHECKING:
     from browser_stealth_mcp.browser.driver import ScreenshotSource
-
-pytesseract: Any = import_module("pytesseract")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +73,8 @@ class VisionLocator:
         if executable is None or not executable.is_file():
             raise BrowserMcpError("Не настроен исполняемый файл Tesseract для визуального поиска.")
         screenshot = await page.screenshot(type="png", full_page=False)
+        from PIL import Image, UnidentifiedImageError
+
         try:
             with Image.open(BytesIO(screenshot)) as source:
                 source.load()
@@ -91,6 +89,7 @@ class VisionLocator:
             cropped = image.crop(
                 (region.x, region.y, region.x + region.width, region.y + region.height)
             )
+        pytesseract = import_module("pytesseract")
         pytesseract.pytesseract.tesseract_cmd = str(executable)
         try:
             data = await asyncio.to_thread(

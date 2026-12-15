@@ -8,12 +8,13 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from browser_stealth_mcp.browser.base import BrowserAdapterBase
-from browser_stealth_mcp.browser.playwright_backend import PlaywrightAdapter
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
+
+if TYPE_CHECKING:
+    from browser_stealth_mcp.browser.base import BrowserAdapterBase
 
 BrowserBackend = Literal["playwright", "nodriver"]
 
@@ -77,6 +78,8 @@ def create_adapter(settings: Settings, policy: URLPolicy | None = None) -> Brows
         from browser_stealth_mcp.browser.drivers.nodriver import NodriverAdapter
 
         return NodriverAdapter(settings, policy)
+    from browser_stealth_mcp.browser.playwright_backend import PlaywrightAdapter
+
     return PlaywrightAdapter(settings, policy)
 
 

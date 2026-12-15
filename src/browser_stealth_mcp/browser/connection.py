@@ -10,10 +10,23 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from browser_stealth import discover_active_cdp_endpoint, ensure_local_no_proxy
-
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
+
+
+def ensure_local_no_proxy() -> None:
+    """Шов для тестов: вызывает библиотеку без импорта на старте модуля."""
+    from browser_stealth import ensure_local_no_proxy as impl
+
+    impl()
+
+
+def discover_active_cdp_endpoint(profile_dir: Path) -> tuple[str, int] | None:
+    """Шов для тестов: ищет CDP-эндпоинт без импорта библиотеки на старте."""
+    from browser_stealth import discover_active_cdp_endpoint as impl
+
+    return impl(profile_dir)
+
 
 ConnectionMode = Literal["launch", "attach", "auto"]
 

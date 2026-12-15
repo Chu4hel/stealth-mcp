@@ -12,12 +12,14 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from chutils.fs import atomic_write, ensure_dir
 from chutils.time import utc_now
-from PIL import Image
 
 from browser_stealth_mcp.browser.driver import BrowserDriver, TabHandle
 from browser_stealth_mcp.browser.errors import translate_errors
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 _CAPTURE_SCRIPT = """
 ([selector, count, intervalMs]) => new Promise((resolve) => {
@@ -136,6 +138,8 @@ class BrowserCanvasFramesMixin(_CanvasHost):
                 page, _CAPTURE_SCRIPT, [selector, count, interval_ms]
             )
         data = _decode_frames(payload, selector)
+        from PIL import Image
+
         images = [Image.open(io.BytesIO(item)) for item in data]
         merged = _median_image(images) if merge == "median" and len(images) > 1 else images[-1]
         directory = self.settings.effective_screenshot_dir
@@ -215,6 +219,8 @@ def _median_image(images: Sequence[Image.Image]) -> Image.Image:
     Returns:
         Изображение из медианных значений по каждому каналу.
     """
+    from PIL import Image
+
     size = images[0].size
     channels = []
     for number in range(3):
@@ -234,6 +240,8 @@ def _ascii_art(image: Image.Image, width: int) -> str:
     Returns:
         Многострочный текст, где символами закодирована яркость.
     """
+    from PIL import Image
+
     ratio = image.height / max(image.width, 1)
     height = max(1, round(width * ratio * 0.5))
     small = image.convert("L").resize((width, height), Image.Resampling.BOX)

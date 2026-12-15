@@ -6,12 +6,19 @@ import json
 import uuid
 from typing import Any, cast
 
-from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
 
 from browser_stealth_mcp.browser.driver import BrowserDriver, TabHandle
 from browser_stealth_mcp.browser.driver_dialogs import DialogChoice
 from browser_stealth_mcp.config.settings import Settings
+
+
+def VirtualCursor(page: Any) -> Any:
+    """Шов для тестов: создаёт курсор без импорта библиотеки на старте модуля."""
+    from browser_stealth.humanize.virtual_cursor import VirtualCursor as impl
+
+    return impl(page)
+
 
 logger = setup_logger(__name__, file_logging=False)
 
@@ -120,7 +127,7 @@ class BrowserTabsMixin:
     _page_ids: dict[int, str]
     _owned_tabs: set[str]
     _foreign_tabs: set[str]
-    _cursors: dict[str, VirtualCursor]
+    _cursors: dict[str, Any]
     _active_tab_id: str | None
     _active_frame: Any | None
 
@@ -168,7 +175,7 @@ class BrowserTabsMixin:
             return False
         return bool(getattr(state, "launched", False) and not getattr(state, "owns_browser", True))
 
-    async def _cursor_for(self, page: TabHandle) -> VirtualCursor | None:
+    async def _cursor_for(self, page: TabHandle) -> Any | None:
         if not self._cursor_enabled():
             return None
         tab_id = self._page_ids.get(id(page))
@@ -182,7 +189,7 @@ class BrowserTabsMixin:
             self._cursors[tab_id] = cursor
         return cursor
 
-    async def _install_cursor(self, page: TabHandle) -> VirtualCursor | None:
+    async def _install_cursor(self, page: TabHandle) -> Any | None:
         try:
             cursor = await VirtualCursor(page).install()
         except Exception:

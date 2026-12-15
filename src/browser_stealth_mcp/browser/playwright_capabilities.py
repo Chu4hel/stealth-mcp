@@ -6,7 +6,6 @@ import asyncio
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlsplit
 
-from browser_stealth import detect_captcha, human_drag, human_drag_offset, solve_cf_turnstile
 from chutils.fs import ensure_dir
 
 from browser_stealth_mcp.browser.driver import (
@@ -27,6 +26,35 @@ from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.contracts import LocatorSpec, VisionRegion
 from browser_stealth_mcp.core.errors import BrowserMcpError
 from browser_stealth_mcp.core.models import DownloadArtifact
+
+
+def human_drag(*args: Any, **kwargs: Any) -> Any:
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    from browser_stealth import human_drag as impl
+
+    return impl(*args, **kwargs)
+
+
+def human_drag_offset(*args: Any, **kwargs: Any) -> Any:
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    from browser_stealth import human_drag_offset as impl
+
+    return impl(*args, **kwargs)
+
+
+async def detect_captcha(page: Any) -> Any:
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    from browser_stealth import detect_captcha as impl
+
+    return await impl(page)
+
+
+def solve_cf_turnstile(page: Any, *, timeout: float) -> Any:
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    from browser_stealth import solve_cf_turnstile as impl
+
+    return impl(page, timeout=timeout)
+
 
 if TYPE_CHECKING:
 

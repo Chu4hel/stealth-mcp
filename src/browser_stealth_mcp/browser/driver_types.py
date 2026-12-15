@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from browser_stealth_mcp.browser.connection import ConnectionMode
-from browser_stealth_mcp.browser.proxy_config import ProxyConfig
+
+if TYPE_CHECKING:
+    from browser_stealth_mcp.browser.proxy_config import ProxyConfig
 
 Button = Literal["left", "right", "middle"]
 DialogAction = Literal["accept", "dismiss"]

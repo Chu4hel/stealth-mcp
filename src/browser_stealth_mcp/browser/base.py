@@ -5,10 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from browser_stealth import detect_captcha
-from browser_stealth.humanize.virtual_cursor import VirtualCursor
 from chutils import setup_logger
 from chutils.fs import ensure_dir
 
@@ -43,6 +41,9 @@ from browser_stealth_mcp.browser.session_state import BrowserSessionStateMixin
 from browser_stealth_mcp.config.policy import URLPolicy
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
+
+if TYPE_CHECKING:
+    from browser_stealth.humanize.virtual_cursor import VirtualCursor
 
 logger = setup_logger(__name__, file_logging=False)
 
@@ -439,6 +440,8 @@ class BrowserAdapterBase(
     async def _captcha_state(self, page: TabHandle) -> Any:
         """Возвращает результат детекта капчи browser-stealth или None."""
         try:
+            from browser_stealth import detect_captcha
+
             return await detect_captcha(page)
         except Exception:
             return None

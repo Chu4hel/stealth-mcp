@@ -1,19 +1,57 @@
-"""Безопасное преобразование прокси browser-stealth в параметры Playwright."""
+"""Преобразование прокси browser-stealth в параметры Playwright."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING, Any
 
-from browser_stealth import AntidetectConfig, ProxyConfig, parse_proxy
-from browser_stealth.proxy import (
-    align_proxy_with_antidetect,
-    get_playwright_proxy,
-    resolve_proxy_geo_online,
-)
 from chutils import setup_logger
 
 from browser_stealth_mcp.config.settings import Settings
 from browser_stealth_mcp.core.errors import BrowserMcpError
+
+if TYPE_CHECKING:
+    from browser_stealth import AntidetectConfig, ProxyConfig
+
+logger = setup_logger(__name__, file_logging=False)
+
+
+def resolve_proxy_geo_online(
+    proxy: ProxyConfig, *, timeout: float, cache_ttl: float = 3600.0
+) -> dict[str, str | None]:
+    """Тонкая обёртка над библиотекой: определяет гео прокси онлайн."""
+    from browser_stealth.proxy import resolve_proxy_geo_online as _impl
+
+    return _impl(proxy, timeout=timeout, cache_ttl=cache_ttl)
+
+
+def align_proxy_with_antidetect(
+    proxy: ProxyConfig, config: AntidetectConfig, *, allow_default_fallback: bool
+) -> AntidetectConfig:
+    """Тонкая обёртка над библиотекой: выравнивает конфиг по гео прокси."""
+    from browser_stealth.proxy import align_proxy_with_antidetect as _impl
+
+    return _impl(proxy, config, allow_default_fallback=allow_default_fallback)
+
+
+__all__ = [
+    "ProxyConfig",
+    "align_proxy_with_antidetect",
+    "antidetect_config",
+    "masked_proxy",
+    "parse_proxy_server",
+    "playwright_proxy",
+    "resolve_proxy_geo_online",
+]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "ProxyConfig":
+        from browser_stealth import ProxyConfig
+
+        return ProxyConfig
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 logger = setup_logger(__name__, file_logging=False)
 
@@ -29,6 +67,8 @@ def parse_proxy_server(value: str | None) -> ProxyConfig | None:
     """
     if value is None or not value.strip():
         return None
+    from browser_stealth import parse_proxy
+
     try:
         return parse_proxy(value)
     except (TypeError, ValueError):
@@ -44,7 +84,11 @@ def playwright_proxy(config: ProxyConfig | None) -> dict[str, str] | None:
     Returns:
         Параметры прокси для Playwright или None, если прокси не задан.
     """
-    return get_playwright_proxy(config) if config is not None else None
+    if config is None:
+        return None
+    from browser_stealth.proxy import get_playwright_proxy
+
+    return get_playwright_proxy(config)
 
 
 def masked_proxy(config: ProxyConfig | None) -> str | None:
@@ -72,6 +116,8 @@ async def antidetect_config(settings: Settings, proxy: ProxyConfig | None) -> An
     Returns:
         Готовая конфигурация антидетекта.
     """
+    from browser_stealth import AntidetectConfig
+
     config = AntidetectConfig(
         locale=settings.locale,
         timezone=settings.timezone_id,
@@ -81,6 +127,7 @@ async def antidetect_config(settings: Settings, proxy: ProxyConfig | None) -> An
     )
     if proxy is None or not settings.proxy_geo_align:
         return config
+
     resolved = proxy
     if settings.proxy_geo_online and not (proxy.country or proxy.metadata.get("country")):
         geo = await asyncio.to_thread(

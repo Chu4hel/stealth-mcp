@@ -30,6 +30,11 @@ dependencies = [
     "nodriver>=0.50.99",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Chu4hel/stealth-mcp"
+Repository = "https://github.com/Chu4hel/stealth-mcp"
+Issues = "https://github.com/Chu4hel/stealth-mcp/issues"
+
 [project.scripts]
 stealth-mcp = "browser_stealth_mcp.__main__:main"
 browser-stealth-mcp = "browser_stealth_mcp.__main__:main"

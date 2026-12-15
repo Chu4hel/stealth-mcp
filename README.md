@@ -1,8 +1,8 @@
-# browser-stealth-mcp
+# stealth-mcp
 
 MCP-сервер для браузерной автоматизации ИИ-агентов: последовательная работа с Chromium через **Playwright** или **nodriver**, интеграция [`browser-stealth`](https://pypi.org/project/browser-stealth/), декларативное извлечение данных, скрипты-сценарии и наблюдаемость.
 
-> Пакет на PyPI называется [`stealth-mcp`](https://pypi.org/project/stealth-mcp/): имя `browser-stealth-mcp` PyPI отклоняет как слишком похожее на библиотеку `browser-stealth`. Консольные команды — `stealth-mcp` и `browser-stealth-mcp` (обе ставятся пакетом), Python-пакет и переменные окружения не переименованы.
+> Имя `browser-stealth-mcp` PyPI отклоняет как слишком похожее на библиотеку `browser-stealth`, поэтому пакет на PyPI называется [`stealth-mcp`](https://pypi.org/project/stealth-mcp/). Консольные команды — `stealth-mcp` и `browser-stealth-mcp` (обе ставятся пакетом), Python-пакет и переменные окружения не переименованы.
 
 Сервер держит один браузер на всё время работы: `browser_launch` ленив и идемпотентен, между вызовами инструментов сессия не пересоздаётся, а закрывается по `browser_close`, сторожу простоя или завершению сервера.
 
@@ -25,7 +25,7 @@ MCP-сервер для браузерной автоматизации ИИ-а�
 - Опционально:
   - Chrome или Edge — для `BROWSER_STEALTH_MCP_BROWSER_CHANNEL=chrome|msedge` или подключения к внешнему Chromium;
   - [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) — для `browser_vision_locate` и `BROWSER_STEALTH_MCP_VISION_FALLBACK=true`;
-  - сборка fingerprint-chromium — `browser-stealth-mcp --install-fingerprint-chromium`; качается с GitHub Releases в системный каталог: `%LOCALAPPDATA%/fingerprint-chromium` на Windows, `~/.local/share/fingerprint-chromium` на POSIX.
+  - сборка fingerprint-chromium — `stealth-mcp --install-fingerprint-chromium`; качается с GitHub Releases в системный каталог: `%LOCALAPPDATA%/fingerprint-chromium` на Windows, `~/.local/share/fingerprint-chromium` на POSIX.
 
 ## Установка
 
@@ -46,16 +46,17 @@ pip install stealth-mcp
 Из исходников:
 
 ```bash
-cd browser-stealth-mcp
+git clone https://github.com/Chu4hel/stealth-mcp.git
+cd stealth-mcp
 uv pip install .
-browser-stealth-mcp --check
+stealth-mcp --check
 ```
 
 Для разработки самого проекта достаточно `uv sync` — `browser-stealth` ставится из PyPI:
 
 ```bash
 uv sync
-uv run browser-stealth-mcp --check
+uv run stealth-mcp --check
 ```
 
 Чтобы проверить правки самой библиотеки, поставьте её локально поверх: `uv pip install -e ../browser-stealth`.
@@ -144,9 +145,9 @@ uv run browser-stealth-mcp --check
 Каталог `STATE_DIR` растёт за счёт скриншотов, трассировок, скачанных файлов, отчётов и профилей параллельных запусков. Очистка удаляет их по возрасту, не трогая профиль браузера и очередь задач:
 
 ```bash
-browser-stealth-mcp --clean-state --older-than 7 --dry-run   # посмотреть
-browser-stealth-mcp --clean-state --older-than 7             # удалить
-browser-stealth-mcp --clean-profile-cache --dry-run          # кэш Chromium в профиле
+stealth-mcp --clean-state --older-than 7 --dry-run   # посмотреть
+stealth-mcp --clean-state --older-than 7             # удалить
+stealth-mcp --clean-profile-cache --dry-run          # кэш Chromium в профиле
 ```
 
 - `--clean-state` — скриншоты, трейсы, загрузки, отчёты, каталоги параллельных прогонов старше `--older-than` дней (по умолчанию `STATE_RETENTION_DAYS`, `0` выключает)

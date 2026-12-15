@@ -1,5 +1,5 @@
 [project]
-name = "stealth-mcp"
+name = "stealth-mcp-server"
 version = "0.1.0"
 description = "MCP server for AI-driven browser automation with browser-stealth integration"
 readme = "README.md"
@@ -36,6 +36,7 @@ Repository = "https://github.com/Chu4hel/stealth-mcp"
 Issues = "https://github.com/Chu4hel/stealth-mcp/issues"
 
 [project.scripts]
+stealth-mcp-server = "browser_stealth_mcp.__main__:main"
 stealth-mcp = "browser_stealth_mcp.__main__:main"
 browser-stealth-mcp = "browser_stealth_mcp.__main__:main"
 

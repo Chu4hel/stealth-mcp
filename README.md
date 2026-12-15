@@ -1,8 +1,8 @@
-# stealth-mcp
+# stealth-mcp-server
 
 MCP-сервер для браузерной автоматизации ИИ-агентов: последовательная работа с Chromium через **Playwright** или **nodriver**, интеграция [`browser-stealth`](https://pypi.org/project/browser-stealth/), декларативное извлечение данных, скрипты-сценарии и наблюдаемость.
 
-> Имя `browser-stealth-mcp` PyPI отклоняет как слишком похожее на библиотеку `browser-stealth`, поэтому пакет на PyPI называется [`stealth-mcp`](https://pypi.org/project/stealth-mcp/). Консольные команды — `stealth-mcp` и `browser-stealth-mcp` (обе ставятся пакетом), Python-пакет и переменные окружения не переименованы.
+> Пакет на PyPI называется [`stealth-mcp-server`](https://pypi.org/project/stealth-mcp-server/). Имена `browser-stealth-mcp` и `stealth-mcp` PyPI отклоняет: он сравнивает имена после удаления разделителей и замены похожих букв, поэтому `browser-stealth-mcp` совпадает с `browserstealthmcp`, а `stealth-mcp` — с `stealthmcp`. Консольные команды — `stealth-mcp-server`, `stealth-mcp` и `browser-stealth-mcp` (все три ставит пакет), Python-модуль `browser_stealth_mcp` и переменные окружения не переименованы.
 
 Сервер держит один браузер на всё время работы: `browser_launch` ленив и идемпотентен, между вызовами инструментов сессия не пересоздаётся, а закрывается по `browser_close`, сторожу простоя или завершению сервера.
 
@@ -32,15 +32,15 @@ MCP-сервер для браузерной автоматизации ИИ-а�
 Разовый запуск без установки:
 
 ```bash
-uvx stealth-mcp --check
+uvx stealth-mcp-server --check
 ```
 
 Постоянная установка CLI:
 
 ```bash
-uv tool install stealth-mcp
+uv tool install stealth-mcp-server
 # либо
-pip install stealth-mcp
+pip install stealth-mcp-server
 ```
 
 Из исходников:
@@ -72,7 +72,7 @@ uv run stealth-mcp --check
   "mcpServers": {
     "browser-stealth": {
       "command": "uvx",
-      "args": ["stealth-mcp"],
+      "args": ["stealth-mcp-server"],
       "env": {
         "BROWSER_STEALTH_MCP_HEADLESS": "false"
       }
@@ -81,7 +81,7 @@ uv run stealth-mcp --check
 }
 ```
 
-Если пакет установлен как инструмент, вместо `uvx` можно указать `browser-stealth-mcp` в `command` без аргументов.
+Если пакет установлен как инструмент, вместо `uvx` можно указать `stealth-mcp` (или `stealth-mcp-server`, или `browser-stealth-mcp`) в `command` без аргументов.
 
 ## Настройка
 

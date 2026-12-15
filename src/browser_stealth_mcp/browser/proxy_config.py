@@ -19,7 +19,16 @@ logger = setup_logger(__name__, file_logging=False)
 def resolve_proxy_geo_online(
     proxy: ProxyConfig, *, timeout: float, cache_ttl: float = 3600.0
 ) -> dict[str, str | None]:
-    """Тонкая обёртка над библиотекой: определяет гео прокси онлайн."""
+    """Шов для тестов: определяет гео прокси без импорта библиотеки на старте.
+
+    Args:
+        proxy: Конфигурация прокси.
+        timeout: Таймаут онлайн-запроса в секундах.
+        cache_ttl: Время жизни кэша гео в секундах.
+
+    Returns:
+        Словарь с гео-данными прокси.
+    """
     from browser_stealth.proxy import resolve_proxy_geo_online as _impl
 
     return _impl(proxy, timeout=timeout, cache_ttl=cache_ttl)
@@ -28,7 +37,16 @@ def resolve_proxy_geo_online(
 def align_proxy_with_antidetect(
     proxy: ProxyConfig, config: AntidetectConfig, *, allow_default_fallback: bool
 ) -> AntidetectConfig:
-    """Тонкая обёртка над библиотекой: выравнивает конфиг по гео прокси."""
+    """Шов для тестов: выравнивает конфиг по гео без импорта на старте.
+
+    Args:
+        proxy: Конфигурация прокси.
+        config: Конфигурация антидетекта.
+        allow_default_fallback: Разрешить подстановку значений по умолчанию.
+
+    Returns:
+        Выровненная конфигурация антидетекта.
+    """
     from browser_stealth.proxy import align_proxy_with_antidetect as _impl
 
     return _impl(proxy, config, allow_default_fallback=allow_default_fallback)

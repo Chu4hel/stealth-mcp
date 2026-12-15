@@ -15,14 +15,25 @@ from browser_stealth_mcp.core.errors import BrowserMcpError
 
 
 def ensure_local_no_proxy() -> None:
-    """Шов для тестов: вызывает библиотеку без импорта на старте модуля."""
+    """Шов для тестов: вызывает библиотеку без импорта на старте модуля.
+
+    Returns:
+        None. Отключает системный прокси для локальных адресов.
+    """
     from browser_stealth import ensure_local_no_proxy as impl
 
     impl()
 
 
 def discover_active_cdp_endpoint(profile_dir: Path) -> tuple[str, int] | None:
-    """Шов для тестов: ищет CDP-эндпоинт без импорта библиотеки на старте."""
+    """Шов для тестов: ищет CDP-эндпоинт без импорта библиотеки на старте.
+
+    Args:
+        profile_dir: Каталог профиля для поиска эндпоинта.
+
+    Returns:
+        Кортеж (хост, порт) или None, если эндпоинт не найден.
+    """
     from browser_stealth import discover_active_cdp_endpoint as impl
 
     return impl(profile_dir)

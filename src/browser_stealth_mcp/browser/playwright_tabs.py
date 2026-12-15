@@ -14,7 +14,14 @@ from browser_stealth_mcp.config.settings import Settings
 
 
 def VirtualCursor(page: Any) -> Any:
-    """Шов для тестов: создаёт курсор без импорта библиотеки на старте модуля."""
+    """Шов для тестов: создаёт курсор без импорта библиотеки на старте модуля.
+
+    Args:
+        page: Вкладка, на которой рисуется курсор.
+
+    Returns:
+        Экземпляр библиотечного VirtualCursor.
+    """
     from browser_stealth.humanize.virtual_cursor import VirtualCursor as impl
 
     return impl(page)

@@ -29,28 +29,59 @@ from browser_stealth_mcp.core.models import DownloadArtifact
 
 
 def human_drag(*args: Any, **kwargs: Any) -> Any:
-    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля.
+
+    Args:
+        *args: Позиционные аргументы библиотечной функции.
+        **kwargs: Именованные аргументы библиотечной функции.
+
+    Returns:
+        Результат библиотечного human_drag.
+    """
     from browser_stealth import human_drag as impl
 
     return impl(*args, **kwargs)
 
 
 def human_drag_offset(*args: Any, **kwargs: Any) -> Any:
-    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля.
+
+    Args:
+        *args: Позиционные аргументы библиотечной функции.
+        **kwargs: Именованные аргументы библиотечной функции.
+
+    Returns:
+        Результат библиотечного human_drag_offset.
+    """
     from browser_stealth import human_drag_offset as impl
 
     return impl(*args, **kwargs)
 
 
 async def detect_captcha(page: Any) -> Any:
-    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля.
+
+    Args:
+        page: Вкладка, на которой проверяется капча.
+
+    Returns:
+        Результат библиотечного detect_captcha.
+    """
     from browser_stealth import detect_captcha as impl
 
     return await impl(page)
 
 
 def solve_cf_turnstile(page: Any, *, timeout: float) -> Any:
-    """Шов для тестов: делегирует библиотеке без импорта на старте модуля."""
+    """Шов для тестов: делегирует библиотеке без импорта на старте модуля.
+
+    Args:
+        page: Вкладка с вызовом Turnstile.
+        timeout: Таймаут решения в секундах.
+
+    Returns:
+        Результат библиотечного solve_cf_turnstile.
+    """
     from browser_stealth import solve_cf_turnstile as impl
 
     return impl(page, timeout=timeout)

@@ -3,7 +3,7 @@
     "browser-stealth": {
       "command": "uvx",
       "args": [
-        "browser-stealth-mcp"
+        "stealth-mcp"
       ],
       "env": {
         "BROWSER_STEALTH_MCP_HEADLESS": "true",

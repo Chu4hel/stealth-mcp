@@ -2,6 +2,8 @@
 
 MCP-сервер для браузерной автоматизации ИИ-агентов: последовательная работа с Chromium через **Playwright** или **nodriver**, интеграция [`browser-stealth`](https://pypi.org/project/browser-stealth/), декларативное извлечение данных, скрипты-сценарии и наблюдаемость.
 
+> Пакет на PyPI называется [`stealth-mcp`](https://pypi.org/project/stealth-mcp/): имя `browser-stealth-mcp` PyPI отклоняет как слишком похожее на библиотеку `browser-stealth`. Консольные команды — `stealth-mcp` и `browser-stealth-mcp` (обе ставятся пакетом), Python-пакет и переменные окружения не переименованы.
+
 Сервер держит один браузер на всё время работы: `browser_launch` ленив и идемпотентен, между вызовами инструментов сессия не пересоздаётся, а закрывается по `browser_close`, сторожу простоя или завершению сервера.
 
 ---
@@ -30,15 +32,15 @@ MCP-сервер для браузерной автоматизации ИИ-а�
 Разовый запуск без установки:
 
 ```bash
-uvx browser-stealth-mcp --check
+uvx stealth-mcp --check
 ```
 
 Постоянная установка CLI:
 
 ```bash
-uv tool install browser-stealth-mcp
+uv tool install stealth-mcp
 # либо
-pip install browser-stealth-mcp
+pip install stealth-mcp
 ```
 
 Из исходников:
@@ -69,7 +71,7 @@ uv run browser-stealth-mcp --check
   "mcpServers": {
     "browser-stealth": {
       "command": "uvx",
-      "args": ["browser-stealth-mcp"],
+      "args": ["stealth-mcp"],
       "env": {
         "BROWSER_STEALTH_MCP_HEADLESS": "false"
       }

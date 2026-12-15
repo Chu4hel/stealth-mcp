@@ -1,5 +1,5 @@
 [project]
-name = "browser-stealth-mcp"
+name = "stealth-mcp"
 version = "0.1.0"
 description = "MCP server for AI-driven browser automation with browser-stealth integration"
 readme = "README.md"
@@ -31,6 +31,7 @@ dependencies = [
 ]
 
 [project.scripts]
+stealth-mcp = "browser_stealth_mcp.__main__:main"
 browser-stealth-mcp = "browser_stealth_mcp.__main__:main"
 
 [dependency-groups]
@@ -47,6 +48,7 @@ requires = ["uv_build>=0.8.0,<0.13.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
+module-name = "browser_stealth_mcp"
 source-include = ["tests/**", "examples/**"]
 wheel-exclude = ["**/AGENTS.md", "**/*.md", "**/__pycache__/**", "**/*.py[cod]", "**/.env*"]
 

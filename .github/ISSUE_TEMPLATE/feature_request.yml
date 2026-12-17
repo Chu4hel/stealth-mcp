@@ -1,0 +1,46 @@
+name: Предложение функции
+description: Предложить новую возможность или улучшение
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за идею! Опишите задачу, которую хотите решить, а не только готовое решение — так проще найти лучший вариант.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему это решает?
+      description: Что сейчас неудобно или недостаёт? Опишите сценарий использования.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Как, по вашему мнению, это должно работать?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные альтернативы
+      description: Какие ещё варианты вы рассматривали и почему они не подходят?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительный контекст
+      description: Примеры кода, ссылки, скриншоты — что угодно, что поможет понять предложение.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Чек-лист
+      options:
+        - label: Я проверил(а), что похожее предложение ещё не отклонялось и не реализовано
+          required: true
+        - label: Я готов(а) реализовать это изменение и отправить pull request
+          required: false

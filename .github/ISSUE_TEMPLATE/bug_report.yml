@@ -1,0 +1,68 @@
+name: Баг-репорт
+description: Сообщить о проблеме или неожиданном поведении
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что помогаете улучшить проект! Перед созданием issue проверьте, нет ли уже похожего в списке открытых и закрытых issue.
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание проблемы
+      description: Что пошло не так? Опишите кратко и понятно.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги для воспроизведения
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+      description: Что должно было произойти?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      description: Что произошло на самом деле?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      description: Версия проекта, ОС, версия Python или Node.js и другое, что может иметь значение.
+      value: |
+        - Версия проекта:
+        - ОС:
+        - Версия runtime:
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи и скриншоты
+      description: При необходимости приложите текст ошибки, логи или скриншоты. Не публикуйте токены, ключи и персональные данные.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Чек-лист
+      options:
+        - label: Я проверил(а), что похожая issue ещё не создана
+          required: true
+        - label: Я готов(а) помочь с проверкой исправления
+          required: false
